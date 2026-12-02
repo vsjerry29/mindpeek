@@ -3,10 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MAX_QUESTIONS, sanitizeText, VALID_CATEGORIES } from "./aiClient.js";
+import { createTursoClientFromEnv } from "./tursoClient.js";
 
-const DEFAULT_DB_PATH = path.resolve("server/data/leaderboard.db");
 const SESSION_TTL_MS = 60 * 60 * 1000;
+const LOCK_TTL_MS = 15 * 1000;
 const MAX_AI_CALLS_PER_SESSION = 110;
+
+function resolveDefaultDbPath() {
+  if (process.env.VERCEL === "1" || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return ":memory:";
+  }
+  return path.resolve("server/data/leaderboard.db");
+}
 
 function hashToken(token) {
   return crypto.createHash("sha256").update(String(token)).digest("hex");
@@ -31,12 +39,23 @@ export function calculateRoundScore({ won, questionsAsked, wrongGuesses = 0 }) {
 }
 
 export class GameStore {
-  constructor(databasePath = DEFAULT_DB_PATH) {
-    if (databasePath !== ":memory:") {
-      fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  constructor(databasePath = undefined, options = {}) {
+    const resolvedPath = databasePath ?? resolveDefaultDbPath();
+    if (resolvedPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
     }
-    this.db = new DatabaseSync(databasePath);
+    this.db = new DatabaseSync(resolvedPath);
     this.inFlightSessions = new Set();
+
+    const shouldEnableRemote =
+      options.tursoClient !== undefined
+        ? Boolean(options.tursoClient)
+        : !options.disableRemoteSync && databasePath !== ":memory:";
+
+    this.turso = shouldEnableRemote
+      ? options.tursoClient || createTursoClientFromEnv()
+      : null;
+    this.remoteReady = false;
 
     this.db.exec(`
       PRAGMA journal_mode = WAL;
@@ -79,6 +98,7 @@ export class GameStore {
         final_score INTEGER,
         revealed_answer TEXT,
         score_submitted INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL
       );
@@ -99,13 +119,16 @@ export class GameStore {
     if (!sessionCols.some((c) => c.name === "current_attribute")) {
       this.db.exec("ALTER TABLE sessions ADD COLUMN current_attribute TEXT");
     }
+    if (!sessionCols.some((c) => c.name === "locked_until")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN locked_until TEXT");
+    }
 
     this.prepareStatements();
   }
 
   prepareStatements() {
     this.insertSessionStmt = this.db.prepare(`
-      INSERT INTO sessions (
+      INSERT OR REPLACE INTO sessions (
         session_id,
         token_hash,
         category,
@@ -124,9 +147,10 @@ export class GameStore {
         final_score,
         revealed_answer,
         score_submitted,
+        locked_until,
         created_at,
         expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.getSessionStmt = this.db.prepare(`
@@ -149,6 +173,7 @@ export class GameStore {
         final_score = ?,
         revealed_answer = ?,
         score_submitted = ?,
+        locked_until = ?,
         expires_at = ?
       WHERE session_id = ?
     `);
@@ -171,6 +196,23 @@ export class GameStore {
         score,
         created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    this.upsertResultRemoteSyncStmt = this.db.prepare(`
+      INSERT OR REPLACE INTO game_results (
+        id,
+        session_id,
+        player_name,
+        player_key,
+        category,
+        target_guess,
+        revealed_answer,
+        won,
+        questions_asked,
+        wrong_guesses,
+        score,
+        created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.leaderboardStmt = this.db.prepare(`
@@ -209,6 +251,179 @@ export class GameStore {
     `);
   }
 
+  async initRemote() {
+    if (!this.turso?.enabled || this.remoteReady) return false;
+    await this.turso.executeBatch([
+      {
+        sql: `CREATE TABLE IF NOT EXISTS game_results (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT UNIQUE,
+          player_name TEXT NOT NULL,
+          player_key TEXT NOT NULL,
+          category TEXT NOT NULL,
+          target_guess TEXT,
+          revealed_answer TEXT,
+          won INTEGER NOT NULL,
+          questions_asked INTEGER NOT NULL,
+          wrong_guesses INTEGER NOT NULL DEFAULT 0,
+          score INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+      },
+      {
+        sql: `CREATE TABLE IF NOT EXISTS sessions (
+          session_id TEXT PRIMARY KEY,
+          token_hash TEXT NOT NULL,
+          category TEXT NOT NULL,
+          max_questions INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          answers_json TEXT NOT NULL,
+          rejected_guesses_json TEXT NOT NULL,
+          undo_stack_json TEXT NOT NULL,
+          engine_state_json TEXT NOT NULL DEFAULT '{}',
+          current_question TEXT,
+          current_attribute TEXT,
+          pending_guess_json TEXT,
+          wrong_guesses INTEGER NOT NULL DEFAULT 0,
+          turns_since_last_guess INTEGER NOT NULL DEFAULT 0,
+          ai_calls_used INTEGER NOT NULL DEFAULT 0,
+          final_score INTEGER,
+          revealed_answer TEXT,
+          score_submitted INTEGER NOT NULL DEFAULT 0,
+          locked_until TEXT,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        )`,
+      },
+    ]);
+    this.remoteReady = true;
+    return true;
+  }
+
+  async syncSessionFromRemote(sessionId) {
+    if (!this.turso?.enabled || !sessionId) return;
+    await this.initRemote();
+    const res = await this.turso.execute(
+      "SELECT * FROM sessions WHERE session_id = ?",
+      [sessionId]
+    );
+    const row = res?.rows?.[0];
+    if (!row) return;
+    this.insertSessionStmt.run(
+      row.session_id,
+      row.token_hash,
+      row.category,
+      Number(row.max_questions),
+      row.status,
+      row.answers_json,
+      row.rejected_guesses_json,
+      row.undo_stack_json,
+      row.engine_state_json || "{}",
+      row.current_question || null,
+      row.current_attribute || null,
+      row.pending_guess_json || null,
+      Number(row.wrong_guesses || 0),
+      Number(row.turns_since_last_guess || 0),
+      Number(row.ai_calls_used || 0),
+      row.final_score !== null && row.final_score !== undefined ? Number(row.final_score) : null,
+      row.revealed_answer || null,
+      Number(row.score_submitted || 0),
+      row.locked_until || null,
+      row.created_at,
+      row.expires_at
+    );
+  }
+
+  async pushSessionToRemote(sessionId) {
+    if (!this.turso?.enabled || !sessionId) return;
+    await this.initRemote();
+    const row = this.getSessionStmt.get(sessionId);
+    if (!row) return;
+    await this.turso.execute(
+      `INSERT OR REPLACE INTO sessions (
+        session_id, token_hash, category, max_questions, status,
+        answers_json, rejected_guesses_json, undo_stack_json, engine_state_json,
+        current_question, current_attribute, pending_guess_json,
+        wrong_guesses, turns_since_last_guess, ai_calls_used,
+        final_score, revealed_answer, score_submitted, locked_until,
+        created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        row.session_id,
+        row.token_hash,
+        row.category,
+        Number(row.max_questions),
+        row.status,
+        row.answers_json,
+        row.rejected_guesses_json,
+        row.undo_stack_json,
+        row.engine_state_json,
+        row.current_question,
+        row.current_attribute,
+        row.pending_guess_json,
+        Number(row.wrong_guesses),
+        Number(row.turns_since_last_guess),
+        Number(row.ai_calls_used),
+        row.final_score,
+        row.revealed_answer,
+        Number(row.score_submitted),
+        row.locked_until,
+        row.created_at,
+        row.expires_at,
+      ]
+    );
+  }
+
+  async syncLeaderboardFromRemote(limit = 200) {
+    if (!this.turso?.enabled) return;
+    await this.initRemote();
+    const res = await this.turso.execute(
+      "SELECT * FROM game_results ORDER BY id DESC LIMIT ?",
+      [limit]
+    );
+    for (const row of res?.rows || []) {
+      this.upsertResultRemoteSyncStmt.run(
+        Number(row.id),
+        row.session_id,
+        row.player_name,
+        row.player_key,
+        row.category,
+        row.target_guess,
+        row.revealed_answer,
+        Number(row.won),
+        Number(row.questions_asked),
+        Number(row.wrong_guesses || 0),
+        Number(row.score),
+        row.created_at
+      );
+    }
+  }
+
+  async pushResultToRemote(entry, session) {
+    if (!this.turso?.enabled || !entry || !session) return;
+    await this.initRemote();
+    await this.turso.execute(
+      `INSERT OR IGNORE INTO game_results (
+        session_id, player_name, player_key, category, target_guess,
+        revealed_answer, won, questions_asked, wrong_guesses, score, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        session.sessionId,
+        entry.playerName,
+        entry.playerName.toLowerCase(),
+        session.category,
+        entry.targetGuess,
+        entry.revealedAnswer,
+        entry.won ? 1 : 0,
+        entry.questionsAsked,
+        session.wrongGuesses,
+        entry.score,
+        entry.createdAt,
+      ]
+    );
+    await this.pushSessionToRemote(session.sessionId);
+  }
+
   cleanupExpired() {
     this.deleteExpiredStmt.run(new Date().toISOString());
   }
@@ -242,6 +457,7 @@ export class GameStore {
       null,
       null,
       0,
+      null,
       now.toISOString(),
       expiresAt
     );
@@ -275,6 +491,7 @@ export class GameStore {
       finalScore: row.final_score !== null ? Number(row.final_score) : null,
       revealedAnswer: row.revealed_answer,
       scoreSubmitted: Boolean(row.score_submitted),
+      lockedUntil: row.locked_until || null,
       createdAt: row.created_at,
       expiresAt: row.expires_at,
     };
@@ -315,11 +532,29 @@ export class GameStore {
       err.statusCode = 409;
       throw err;
     }
+    const row = this.getSessionStmt.get(sessionId);
+    if (row?.locked_until && new Date(row.locked_until).getTime() > Date.now()) {
+      const err = new Error("A turn is already in progress for this session.");
+      err.statusCode = 409;
+      throw err;
+    }
     this.inFlightSessions.add(sessionId);
+    if (row) {
+      this.db
+        .prepare("UPDATE sessions SET locked_until = ? WHERE session_id = ?")
+        .run(new Date(Date.now() + LOCK_TTL_MS).toISOString(), sessionId);
+    }
   }
 
   releaseLock(sessionId) {
     this.inFlightSessions.delete(sessionId);
+    try {
+      this.db
+        .prepare("UPDATE sessions SET locked_until = NULL WHERE session_id = ?")
+        .run(sessionId);
+    } catch {
+      // Ignore if DB closed
+    }
   }
 
   assertAiQuota(session) {
@@ -347,6 +582,7 @@ export class GameStore {
       session.finalScore,
       session.revealedAnswer,
       session.scoreSubmitted ? 1 : 0,
+      session.lockedUntil || null,
       renewedExpiry,
       session.sessionId
     );

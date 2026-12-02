@@ -3,8 +3,9 @@ import { normalizeEntity } from "./normalizer.js";
 import { KnowledgeStorage } from "./storage.js";
 
 export class KnowledgeBase {
-  constructor(databasePath = ":memory:") {
-    this.storage = new KnowledgeStorage(databasePath);
+  constructor(databasePath = ":memory:", options = {}) {
+    this.storage = new KnowledgeStorage(databasePath, options);
+    this.learning = this.storage.learning;
   }
 
   add(rawEntity) {
@@ -20,16 +21,16 @@ export class KnowledgeBase {
     return normalized;
   }
 
-  get(id) {
-    return this.storage.getEntity(id);
+  get(id, options = {}) {
+    return this.storage.getEntity(id, options);
   }
 
-  getByType(type, limit = 500) {
-    return this.storage.getByType(type, limit);
+  getByType(type, limit = 500, options = {}) {
+    return this.storage.getByType(type, limit, options);
   }
 
-  getByAttribute(attribute, value, limit = 500) {
-    return this.storage.getByAttribute(attribute, value, limit);
+  getByAttribute(attribute, value, limit = 500, options = {}) {
+    return this.storage.getByAttribute(attribute, value, limit, options);
   }
 
   getIdsByAttribute(attribute, value, limit = 1000) {
@@ -40,8 +41,8 @@ export class KnowledgeBase {
     return this.storage.getIdsByType(type, limit);
   }
 
-  searchAlias(alias, limit = 25) {
-    return this.storage.searchAlias(alias, limit);
+  searchAlias(alias, limit = 25, options = {}) {
+    return this.storage.searchAlias(alias, limit, options);
   }
 
   getBoundedEntities(options) {
@@ -60,8 +61,20 @@ export class KnowledgeBase {
     return this.storage.getProvisionalClaimsForEntity(targetName);
   }
 
-  getAllEntities(limit = 5000) {
-    return this.storage.getAllEntities(limit);
+  getAllEntities(limit = 5000, options = {}) {
+    return this.storage.getAllEntities(limit, options);
+  }
+
+  getQuarantinedEntities(limit = 200) {
+    return this.storage.getQuarantinedEntities(limit);
+  }
+
+  getMigrationStatus() {
+    return this.storage.getMigrationStatus();
+  }
+
+  runMigrations(options = {}) {
+    return this.storage.runMigrations(options);
   }
 
   getEntityIds(limit = 5000) {

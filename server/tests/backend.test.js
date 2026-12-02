@@ -59,7 +59,8 @@ test("1. Mocked Gemini primary provider schema & validation works cleanly", asyn
   );
 
   assert.equal(turn.type, "question");
-  assert.equal(turn.question, "Did it originate in Asia?");
+  // V3 plain-English normalizer rewrites formal "originate" into everyday wording
+  assert.equal(turn.question, "Did it come from Asia?");
   assert.equal(turn.provider, "gemini:mock-flash-lite");
   assert.equal(turn.fallbackUsed, false);
 });

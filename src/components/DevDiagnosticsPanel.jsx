@@ -17,8 +17,8 @@ export function DevDiagnosticsPanel({ diagnostics }) {
       {open && (
         <div className="dev-diag-panel">
           <div className="dev-diag-row">
-            <strong>Provider:</strong> {diagnostics.provider} ({diagnostics.latencyMs}ms, calls:{" "}
-            {diagnostics.aiCallsUsed})
+            <strong>Engine {diagnostics.engineVersion || "3.0"}:</strong> {diagnostics.provider} (
+            {diagnostics.latencyMs}ms, calls: {diagnostics.aiCallsUsed})
           </div>
           <div className="dev-diag-row">
             <strong>Guess Gate:</strong>{" "}
@@ -26,14 +26,27 @@ export function DevDiagnosticsPanel({ diagnostics }) {
             {diagnostics.guessDecision?.reason}) | cal:{" "}
             {diagnostics.guessDecision?.calibratedConfidence}, raw:{" "}
             {diagnostics.guessDecision?.rawPosterior}, gap:{" "}
-            {diagnostics.guessDecision?.topGap}, H: {diagnostics.entropy}, P(unknown):{" "}
+            {diagnostics.guessDecision?.topGap}, clusters:{" "}
+            {diagnostics.guessDecision?.independentSupportClusters ?? 0}, H: {diagnostics.entropy}, P(unknown):{" "}
             {diagnostics.unknownEntityProbability}
           </div>
           {diagnostics.selectedQuestion && (
             <div className="dev-diag-row">
               <strong>Selected Q:</strong> [{diagnostics.selectedQuestion.source}] IG=
-              {diagnostics.selectedQuestion.expectedInformationGain} | attr=
+              {diagnostics.selectedQuestion.expectedInformationGain}, lookahead=
+              {diagnostics.selectedQuestion.lookaheadGain ?? diagnostics.selectedQuestion.expectedInformationGain} | attr=
               {diagnostics.selectedQuestion.attribute}
+              {diagnostics.selectedQuestion.cluster ? ` (${diagnostics.selectedQuestion.cluster})` : ""}
+            </div>
+          )}
+          {diagnostics.selfCorrection?.signals?.length > 0 && (
+            <div className="dev-diag-row">
+              <strong>Self-Correction:</strong> {diagnostics.selfCorrection.signals.join(", ")}
+            </div>
+          )}
+          {diagnostics.discovery?.triggered && (
+            <div className="dev-diag-row">
+              <strong>Discovery:</strong> added {diagnostics.discovery.addedCount} external candidates
             </div>
           )}
           {Array.isArray(diagnostics.leadingCandidates) &&

@@ -1,0 +1,1316 @@
+{
+  "benchmarkVersion": "v3",
+  "startedAt": "2026-12-02T18:36:38.597Z",
+  "completedBatches": [],
+  "games": [
+    {
+      "target": "Mads Mikkelsen",
+      "category": "characters",
+      "outcome": "uncertain",
+      "correct": false,
+      "actualGuess": null,
+      "questionsRequired": 32,
+      "wrongGuesses": [],
+      "wrongGuessCount": 0,
+      "aiCallsConsumedByEngine": 28,
+      "providerCounts": {
+        "local:bayesian-v3": 5,
+        "groq:openai/gpt-oss-120b": 18,
+        "groq:openai/gpt-oss-20b": 9,
+        "groq:qwen/qwen3.8-27b": 1
+      },
+      "avgHttpLatencyMs": 2166,
+      "maxHttpLatencyMs": 4622,
+      "totalDurationMs": 101927,
+      "questionIssues": [],
+      "haltReason": null,
+      "transcript": [
+        {
+          "turn": 1,
+          "questionNumber": 1,
+          "kind": "question",
+          "question": "Is your character a real person?",
+          "attribute": "human",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "answer": "Yes",
+          "latencyMs": 53,
+          "topCandidates": [
+            {
+              "id": "seed_char_einstein",
+              "label": "Albert Einstein",
+              "probability": 0.06216555767530593,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.06216555767530593,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.06216555767530593,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 2,
+          "questionNumber": 2,
+          "kind": "question",
+          "question": "Is your character still alive?",
+          "attribute": "alive",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "answer": "Yes",
+          "latencyMs": 50,
+          "topCandidates": [
+            {
+              "id": "seed_char_einstein",
+              "label": "Albert Einstein",
+              "probability": 0.08694589835751845,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.08694589835751845,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.08694589835751845,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 3,
+          "questionNumber": 3,
+          "kind": "question",
+          "question": "Is your character an actor?",
+          "attribute": "actor",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "answer": "Yes",
+          "latencyMs": 46,
+          "topCandidates": [
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.12371810454743672,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.12371810454743672,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_arnold",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.12274576914493066,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 4,
+          "questionNumber": 4,
+          "kind": "question",
+          "question": "Is your character a politician or leader?",
+          "attribute": "politician",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "answer": "No",
+          "latencyMs": 49,
+          "topCandidates": [
+            {
+              "id": "seed_char_arnold",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.25378857599580107,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_donald_glover",
+              "label": "Donald Glover",
+              "probability": 0.24909765173182732,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_kamal_haasan",
+              "label": "Kamal Haasan",
+              "probability": 0.24641712358098525,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 7
+        },
+        {
+          "turn": 5,
+          "questionNumber": 5,
+          "kind": "question",
+          "question": "Is your character a musician or singer?",
+          "attribute": "musician",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "answer": "No",
+          "latencyMs": 51,
+          "topCandidates": [
+            {
+              "id": "seed_char_donald_glover",
+              "label": "Donald Glover",
+              "probability": 0.3742364391065918,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.06610033805932505,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.06610033805932505,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 1
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 7
+        },
+        {
+          "turn": 6,
+          "questionNumber": 6,
+          "kind": "question",
+          "question": "Is your character male?",
+          "attribute": "male",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "Yes",
+          "latencyMs": 4590,
+          "topCandidates": [
+            {
+              "id": "wiki_lionelmessi",
+              "label": "Lionel Messi",
+              "probability": 0.14104290835570202,
+              "supportingClues": 4,
+              "independentSupportClusters": 4,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.13958024115793918,
+              "supportingClues": 4,
+              "independentSupportClusters": 4,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.13958024115793918,
+              "supportingClues": 4,
+              "independentSupportClusters": 4,
+              "contradictingClues": 1
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 7,
+          "questionNumber": 7,
+          "kind": "question",
+          "question": "Is it from North America?",
+          "attribute": "origin_north_america",
+          "source": "self_correction_clarifier",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 3231,
+          "topCandidates": [
+            {
+              "id": "wiki_lionelmessi",
+              "label": "Lionel Messi",
+              "probability": 0.14825134860511813,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.14671392721217616,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.14671392721217616,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            }
+          ],
+          "discoveryAdded": 5,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 8,
+          "questionNumber": 8,
+          "kind": "question",
+          "question": "Is your character an athlete?",
+          "attribute": "athlete",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 3624,
+          "topCandidates": [
+            {
+              "id": "wiki_lionelmessi",
+              "label": "Lionel Messi",
+              "probability": 0.16552882241938027,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.16381222722392003,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.16381222722392003,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 9,
+          "questionNumber": 9,
+          "kind": "question",
+          "question": "Is your character a scientist?",
+          "attribute": "scientist",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 3243,
+          "topCandidates": [
+            {
+              "id": "wd_Q902879",
+              "label": "Ranveer Singh",
+              "probability": 0.19284153352586675,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.050561498869871914,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.038013688150334984,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 5,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 10,
+          "questionNumber": 10,
+          "kind": "question",
+          "question": "Is it from Asia?",
+          "attribute": "origin_asia",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2281,
+          "topCandidates": [
+            {
+              "id": "wd_Q902879",
+              "label": "Ranveer Singh",
+              "probability": 0.17529321600519404,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wiki_lionelmessi",
+              "label": "Lionel Messi",
+              "probability": 0.05645971822310155,
+              "supportingClues": 6,
+              "independentSupportClusters": 6,
+              "contradictingClues": 2
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.055874210034121234,
+              "supportingClues": 6,
+              "independentSupportClusters": 6,
+              "contradictingClues": 2
+            }
+          ],
+          "discoveryAdded": 3,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 11,
+          "questionNumber": 11,
+          "kind": "question",
+          "question": "Is it from Europe?",
+          "attribute": "origin_europe",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "Yes",
+          "latencyMs": 2478,
+          "topCandidates": [
+            {
+              "id": "wiki_lionelmessi",
+              "label": "Lionel Messi",
+              "probability": 0.08037512971007582,
+              "supportingClues": 6,
+              "independentSupportClusters": 6,
+              "contradictingClues": 2
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.07954160984641576,
+              "supportingClues": 6,
+              "independentSupportClusters": 6,
+              "contradictingClues": 2
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.07954160984641576,
+              "supportingClues": 6,
+              "independentSupportClusters": 6,
+              "contradictingClues": 2
+            }
+          ],
+          "discoveryAdded": 3,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 12,
+          "questionNumber": 12,
+          "kind": "question",
+          "question": "Is your character from Argentina?",
+          "attribute": "argentine",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2211,
+          "topCandidates": [
+            {
+              "id": "wiki_lionelmessi",
+              "label": "Lionel Messi",
+              "probability": 0.09570036120306923,
+              "supportingClues": 7,
+              "independentSupportClusters": 7,
+              "contradictingClues": 2
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.09470791301281517,
+              "supportingClues": 7,
+              "independentSupportClusters": 7,
+              "contradictingClues": 2
+            },
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07765947473650436,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 2,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 13,
+          "questionNumber": 13,
+          "kind": "question",
+          "question": "Is it in English?",
+          "attribute": "language_english",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "Yes",
+          "latencyMs": 2272,
+          "topCandidates": [
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.10234970716661287,
+              "supportingClues": 7,
+              "independentSupportClusters": 7,
+              "contradictingClues": 2
+            },
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08394475421783171,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04493075023553112,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 2,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 14,
+          "questionNumber": 14,
+          "kind": "question",
+          "question": "Is your character from Portugal?",
+          "attribute": "portuguese",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2386,
+          "topCandidates": [
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.09568466701436928,
+              "supportingClues": 7,
+              "independentSupportClusters": 7,
+              "contradictingClues": 2
+            },
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07847824949670654,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04200484783013635,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 3,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 15,
+          "questionNumber": 15,
+          "kind": "question",
+          "question": "Is it from India?",
+          "attribute": "origin_india",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2489,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08043767015095139,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04374386185601918,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.04374386185601918,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 16,
+          "questionNumber": 16,
+          "kind": "question",
+          "question": "Is your character a movie director?",
+          "attribute": "director",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2116,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08549333484887775,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04698886083880686,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.04698886083880686,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 17,
+          "questionNumber": 17,
+          "kind": "question",
+          "question": "Is it from the United States?",
+          "attribute": "origin_us",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 3186,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08532448217457807,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.046896056004032856,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.046896056004032856,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 3,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 18,
+          "questionNumber": 18,
+          "kind": "question",
+          "question": "Is it in Japanese?",
+          "attribute": "language_japanese",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2139,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08829366885532455,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04889692201747398,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.04889692201747398,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 3,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 19,
+          "questionNumber": 19,
+          "kind": "question",
+          "question": "Is your character known for Tamil movies?",
+          "attribute": "language_tamil",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 1909,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.0844878260138205,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.046789251070684885,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.046789251070684885,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 7
+        },
+        {
+          "turn": 20,
+          "questionNumber": 20,
+          "kind": "question",
+          "question": "Is your character a writer or author?",
+          "attribute": "writer",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 2031,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08081871418147192,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.044757301583641676,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.044757301583641676,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 3,
+          "simpleValid": true,
+          "wordCount": 7
+        },
+        {
+          "turn": 21,
+          "questionNumber": 21,
+          "kind": "question",
+          "question": "Is he from Britain?",
+          "attribute": "dyn_20_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 1940,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.08087386703019259,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04478784516143042,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.04478784516143042,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 22,
+          "questionNumber": 22,
+          "kind": "question",
+          "question": "Is it from France?",
+          "attribute": "origin_france",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2515,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07979373850812196,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04418967135353172,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.04418967135353172,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 1,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 23,
+          "questionNumber": 23,
+          "kind": "question",
+          "question": "Is it from Japan?",
+          "attribute": "origin_japan",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 1830,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07947057137693497,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04426141246708601,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.04426141246708601,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 24,
+          "questionNumber": 24,
+          "kind": "question",
+          "question": "Is it from Sri Lanka?",
+          "attribute": "origin_sri_lanka",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 1863,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07917382640175272,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.044291391665597625,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_arnoldschwarzenegger_characters",
+              "label": "Arnold Schwarzenegger",
+              "probability": 0.044291391665597625,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 25,
+          "questionNumber": 25,
+          "kind": "question",
+          "question": "Is it in Hindi?",
+          "attribute": "language_hindi",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 3125,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07558740478055212,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.042434797396942434,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_alexanderskarsgrd_characters",
+              "label": "Alexander Skarsgård",
+              "probability": 0.042434797396942434,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 2,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 26,
+          "questionNumber": 26,
+          "kind": "question",
+          "question": "Is it from Singapore?",
+          "attribute": "origin_singapore",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 3532,
+          "topCandidates": [
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.07560616280162887,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_aamirkhan_characters",
+              "label": "Aamir Khan",
+              "probability": 0.04244532815701113,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_alexanderskarsgrd_characters",
+              "label": "Alexander Skarsgård",
+              "probability": 0.04244532815701113,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 0,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 27,
+          "questionNumber": 27,
+          "kind": "question",
+          "question": "Is he from Europe?",
+          "attribute": "dyn_26_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "Yes",
+          "latencyMs": 3106,
+          "topCandidates": [
+            {
+              "id": "wd_Q1078877",
+              "label": "Christian Balek",
+              "probability": 0.07900000453704066,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.061128371023481315,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q5109310",
+              "label": "Christian Bale filmography",
+              "probability": 0.048724018794854475,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 7,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 28,
+          "questionNumber": 28,
+          "kind": "question",
+          "question": "Is he a British actor?",
+          "attribute": "dyn_27_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 910,
+          "topCandidates": [
+            {
+              "id": "wd_Q1078877",
+              "label": "Christian Balek",
+              "probability": 0.07708335165586962,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q41496125",
+              "label": "trial of Lionel and Jorge Messi",
+              "probability": 0.05964530948278844,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "llm_danielcraig_characters",
+              "label": "Daniel Craig",
+              "probability": 0.05784330005714825,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 6,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 29,
+          "questionNumber": 29,
+          "kind": "question",
+          "question": "Is it from the UK?",
+          "attribute": "origin_uk",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 3176,
+          "topCandidates": [
+            {
+              "id": "wiki_javierbardem",
+              "label": "Javier Bardem",
+              "probability": 0.10068427806826635,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q113767310",
+              "label": "Daniel Brühlmeier",
+              "probability": 0.06579655409508389,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q1078877",
+              "label": "Christian Balek",
+              "probability": 0.06367896384834555,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 30,
+          "questionNumber": 30,
+          "kind": "question",
+          "question": "Is it from South Korea?",
+          "attribute": "origin_korea",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-20b",
+          "answer": "No",
+          "latencyMs": 2416,
+          "topCandidates": [
+            {
+              "id": "wiki_javierbardem",
+              "label": "Javier Bardem",
+              "probability": 0.09336035138481166,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q113767310",
+              "label": "Daniel Brühlmeier",
+              "probability": 0.061010413225209226,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q1078877",
+              "label": "Christian Balek",
+              "probability": 0.05904685969612202,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 5,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 31,
+          "questionNumber": 31,
+          "kind": "question",
+          "question": "Does the story happen in India?",
+          "attribute": "set_in_india",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:qwen/qwen3.8-27b",
+          "answer": "No",
+          "latencyMs": 2038,
+          "topCandidates": [
+            {
+              "id": "wiki_javierbardem",
+              "label": "Javier Bardem",
+              "probability": 0.0910409001111224,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q113767310",
+              "label": "Daniel Brühlmeier",
+              "probability": 0.05949466613809466,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q1078877",
+              "label": "Christian Balek",
+              "probability": 0.05757989527388011,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 32,
+          "questionNumber": 32,
+          "kind": "question",
+          "question": "Is it in Korean?",
+          "attribute": "language_korean",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "answer": "No",
+          "latencyMs": 2097,
+          "topCandidates": [
+            {
+              "id": "wiki_javierbardem",
+              "label": "Javier Bardem",
+              "probability": 0.08881301994129243,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q113767310",
+              "label": "Daniel Brühlmeier",
+              "probability": 0.058038760201994166,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q1078877",
+              "label": "Christian Balek",
+              "probability": 0.05617084608055067,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryAdded": 4,
+          "simpleValid": true,
+          "wordCount": 4
+        }
+      ],
+      "batch": 1,
+      "playerApiRequests": 64,
+      "completedAt": "2026-12-02T18:38:20.575Z"
+    }
+  ],
+  "quotaHalted": true,
+  "haltReason": "Player LLM quota/rate-limit hit (openai/gpt-oss-20b): 429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01m4dcfvynest8af8zrj6agn49` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 7629, Requested 501. Please try again in 975ms. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}}"
+}

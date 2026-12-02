@@ -1,24 +1,28 @@
 import { candidateEntropy, entropy } from "./entropy.js";
 import { DEFAULT_RELIABILITY, getLikelihood, getTruthValue } from "./probability.js";
+import { getAvailableQuestions, propagateImplications } from "./questionGraph.js";
 
-function computeSplitEntropy(candidates, unknownProbability, unknownPriorIncluded, attribute, reliability) {
+function computeSplitDistribution(
+  candidates,
+  unknownProbability,
+  unknownPriorIncluded,
+  attribute,
+  reliability
+) {
   if (candidates.length === 0) {
     return {
       expectedEntropy: 0,
-      informationGain: 0,
-      yesProb: 0,
-      noProb: 0,
+      yesProb: 0.5,
+      noProb: 0.5,
+      yesNormalized: [],
+      noNormalized: [],
     };
   }
 
-  // Exact Bayesian expected entropy: P(Y) * H(post | Y) + P(N) * H(post | N)
-  // Candidates whose attribute is unknown receive likelihood 0.50 under both Y and N,
-  // so uninformative/missing attributes naturally yield near-zero information gain!
   let pYes = 0;
   let pNo = 0;
-
-  const yesUnnorm = [];
-  const noUnnorm = [];
+  const yesWeights = [];
+  const noWeights = [];
 
   for (const c of candidates) {
     const lYes = getLikelihood({
@@ -37,54 +41,173 @@ function computeSplitEntropy(candidates, unknownProbability, unknownPriorInclude
     const pn = c.probability * lNo;
     pYes += py;
     pNo += pn;
-    yesUnnorm.push(py);
-    noUnnorm.push(pn);
+    yesWeights.push(py);
+    noWeights.push(pn);
   }
 
+  let uYes = 0;
+  let uNo = 0;
   if (unknownPriorIncluded && unknownProbability > 0) {
-    const uy = unknownProbability * 0.5;
-    const un = unknownProbability * 0.5;
-    pYes += uy;
-    pNo += un;
-    yesUnnorm.push(uy);
-    noUnnorm.push(un);
+    uYes = unknownProbability * 0.5;
+    uNo = unknownProbability * 0.5;
+    pYes += uYes;
+    pNo += uNo;
   }
 
   const totalMass = pYes + pNo;
   if (totalMass <= 0) {
-    return { expectedEntropy: 0, informationGain: 0, yesProb: 0.5, noProb: 0.5 };
+    return {
+      expectedEntropy: 0,
+      yesProb: 0.5,
+      noProb: 0.5,
+      yesNormalized: [],
+      noNormalized: [],
+    };
   }
+
+  const yesAll = uYes > 0 ? [...yesWeights, uYes] : yesWeights;
+  const noAll = uNo > 0 ? [...noWeights, uNo] : noWeights;
 
   const normYes = pYes / totalMass;
   const normNo = pNo / totalMass;
-
-  const hYes = entropy(yesUnnorm);
-  const hNo = entropy(noUnnorm);
+  const hYes = entropy(yesAll);
+  const hNo = entropy(noAll);
   const futureEntropy = normYes * hYes + normNo * hNo;
+
+  const yesNormalized = candidates.map((c, idx) => ({
+    entity: c.entity,
+    probability: pYes > 0 ? yesWeights[idx] / pYes : 0,
+  }));
+  const noNormalized = candidates.map((c, idx) => ({
+    entity: c.entity,
+    probability: pNo > 0 ? noWeights[idx] / pNo : 0,
+  }));
 
   return {
     expectedEntropy: futureEntropy,
     yesProb: normYes,
     noProb: normNo,
+    yesUnknownProb: pYes > 0 ? uYes / pYes : 0,
+    noUnknownProb: pNo > 0 ? uNo / pNo : 0,
+    yesNormalized,
+    noNormalized,
   };
+}
+
+function estimateFollowupGain({
+  branchCandidates,
+  branchUnknownProb,
+  unknownPriorIncluded,
+  followupAttributes,
+  reliability,
+  depthRemaining,
+}) {
+  if (
+    depthRemaining <= 0 ||
+    branchCandidates.length <= 1 ||
+    followupAttributes.length === 0
+  ) {
+    return 0;
+  }
+
+  // Keep only top probability mass slice so depth-2/3 lookahead stays strictly < 5ms
+  const focused = [...branchCandidates]
+    .sort((a, b) => b.probability - a.probability)
+    .slice(0, 24);
+  const focusedMass = focused.reduce((s, c) => s + c.probability, 0) + branchUnknownProb;
+  if (focusedMass <= 0) return 0;
+
+  const normFocused = focused.map((c) => ({
+    entity: c.entity,
+    probability: c.probability / focusedMass,
+  }));
+  const normUnknown = branchUnknownProb / focusedMass;
+
+  const currentH = entropy(
+    normUnknown > 0
+      ? [...normFocused.map((c) => c.probability), normUnknown]
+      : normFocused.map((c) => c.probability)
+  );
+
+  let bestGain = 0;
+  for (const attr of followupAttributes.slice(0, 5)) {
+    const split = computeSplitDistribution(
+      normFocused,
+      normUnknown,
+      unknownPriorIncluded && normUnknown > 0,
+      attr,
+      reliability
+    );
+    const immediateGain = Math.max(0, currentH - split.expectedEntropy);
+    let branchTotalGain = immediateGain;
+
+    if (depthRemaining > 1 && focused.length <= 10) {
+      const remainingAttrs = followupAttributes.filter((a) => a !== attr).slice(0, 4);
+      const yGain =
+        split.yesProb > 0.08
+          ? estimateFollowupGain({
+              branchCandidates: split.yesNormalized,
+              branchUnknownProb: split.yesUnknownProb,
+              unknownPriorIncluded,
+              followupAttributes: remainingAttrs,
+              reliability,
+              depthRemaining: depthRemaining - 1,
+            })
+          : 0;
+      const nGain =
+        split.noProb > 0.08
+          ? estimateFollowupGain({
+              branchCandidates: split.noNormalized,
+              branchUnknownProb: split.noUnknownProb,
+              unknownPriorIncluded,
+              followupAttributes: remainingAttrs,
+              reliability,
+              depthRemaining: depthRemaining - 1,
+            })
+          : 0;
+      branchTotalGain = Math.max(
+        immediateGain,
+        immediateGain + split.yesProb * yGain + split.noProb * nGain
+      );
+    }
+
+    if (branchTotalGain > bestGain) {
+      bestGain = branchTotalGain;
+    }
+  }
+
+  return bestGain;
 }
 
 export function evaluateQuestionInformationGain(
   candidatePool,
   attribute,
-  { reliability = DEFAULT_RELIABILITY, customExtractor = null } = {}
+  {
+    reliability = DEFAULT_RELIABILITY,
+    customExtractor = null,
+    lookaheadDepth = 1,
+    allAttributes = null,
+    knownAttributes = null,
+  } = {}
 ) {
   const candidates = candidatePool.getAll();
   const currentEntropy = candidateEntropy(candidatePool);
 
   if (candidates.length === 0) {
-    return { attribute, informationGain: 0, expectedEntropy: currentEntropy, knownMass: 0 };
+    return {
+      attribute,
+      informationGain: 0,
+      lookaheadGain: 0,
+      expectedEntropy: currentEntropy,
+      knownMass: 0,
+      yesProb: 0.5,
+      noProb: 0.5,
+    };
   }
 
-  let knownMass = 0;
+  let workingCandidates = candidates;
   if (customExtractor) {
-    // Allow evaluating ephemeral question attributes dynamically without mutating entity objects
-    const mapped = candidates.map((c) => ({
+    workingCandidates = candidates.map((c) => ({
       ...c,
       entity: {
         ...c.entity,
@@ -94,53 +217,110 @@ export function evaluateQuestionInformationGain(
         },
       },
     }));
-    for (const m of mapped) {
-      if (getTruthValue(m.entity, attribute) !== "unknown") {
-        knownMass += m.probability;
-      }
-    }
-    const split = computeSplitEntropy(
-      mapped,
-      candidatePool.unknownProbability,
-      candidatePool.includeUnknownHypothesis,
-      attribute,
-      reliability
-    );
-    return {
-      attribute,
-      informationGain: Math.max(0, currentEntropy - split.expectedEntropy),
-      expectedEntropy: split.expectedEntropy,
-      knownMass,
-    };
   }
 
-  for (const c of candidates) {
+  let knownMass = 0;
+  for (const c of workingCandidates) {
     if (getTruthValue(c.entity, attribute) !== "unknown") {
       knownMass += c.probability;
     }
   }
 
-  const split = computeSplitEntropy(
-    candidates,
+  const split = computeSplitDistribution(
+    workingCandidates,
     candidatePool.unknownProbability,
     candidatePool.includeUnknownHypothesis,
     attribute,
     reliability
   );
 
+  const depth1Gain = Math.max(0, currentEntropy - split.expectedEntropy);
+  let lookaheadGain = depth1Gain;
+
+  if (
+    lookaheadDepth >= 2 &&
+    !customExtractor &&
+    workingCandidates.length >= 2 &&
+    Array.isArray(allAttributes) &&
+    allAttributes.length > 1
+  ) {
+    const baseKnown = knownAttributes || {};
+    const yesKnown = propagateImplications({ ...baseKnown, [attribute]: "YES" });
+    const noKnown = propagateImplications({ ...baseKnown, [attribute]: "NO" });
+
+    const yesFollowups = getAvailableQuestions(allAttributes, yesKnown).filter(
+      (a) => a !== attribute
+    );
+    const noFollowups = getAvailableQuestions(allAttributes, noKnown).filter(
+      (a) => a !== attribute
+    );
+
+    const depthLeft = workingCandidates.length <= 10 && lookaheadDepth >= 3 ? 2 : 1;
+    const yesNext = estimateFollowupGain({
+      branchCandidates: split.yesNormalized,
+      branchUnknownProb: split.yesUnknownProb,
+      unknownPriorIncluded: candidatePool.includeUnknownHypothesis,
+      followupAttributes: yesFollowups,
+      reliability,
+      depthRemaining: depthLeft,
+    });
+    const noNext = estimateFollowupGain({
+      branchCandidates: split.noNormalized,
+      branchUnknownProb: split.noUnknownProb,
+      unknownPriorIncluded: candidatePool.includeUnknownHypothesis,
+      followupAttributes: noFollowups,
+      reliability,
+      depthRemaining: depthLeft,
+    });
+
+    const multiStepGain = depth1Gain + split.yesProb * yesNext + split.noProb * noNext;
+    // Value a balanced two-step path slightly above pure greedy dead-end splits
+    lookaheadGain = Math.max(depth1Gain, depth1Gain * 0.55 + multiStepGain * 0.45);
+  }
+
   return {
     attribute,
-    informationGain: Math.max(0, currentEntropy - split.expectedEntropy),
+    informationGain: depth1Gain,
+    lookaheadGain,
     expectedEntropy: split.expectedEntropy,
     knownMass,
+    yesProb: split.yesProb,
+    noProb: split.noProb,
   };
 }
 
 export function selectBestQuestion(candidatePool, attributes = [], options = {}) {
-  const results = [];
+  const rankedDepth1 = [];
   for (const attribute of attributes) {
-    results.push(evaluateQuestionInformationGain(candidatePool, attribute, options));
+    rankedDepth1.push(
+      evaluateQuestionInformationGain(candidatePool, attribute, {
+        ...options,
+        lookaheadDepth: 1,
+      })
+    );
   }
-  results.sort((a, b) => b.informationGain - a.informationGain);
-  return results;
+
+  if ((options.lookaheadDepth ?? 1) >= 2 && rankedDepth1.length > 1) {
+    // Run bounded lookahead on the top-ranked candidates (top 10 depth-1 questions + broad tier parents)
+    const shortlist = [...rankedDepth1]
+      .sort((a, b) => b.informationGain - a.informationGain)
+      .slice(0, 6)
+      .map((item) => item.attribute);
+
+    const results = rankedDepth1.map((item) => {
+      if (!shortlist.includes(item.attribute)) {
+        return item;
+      }
+      return evaluateQuestionInformationGain(candidatePool, item.attribute, {
+        ...options,
+        allAttributes: attributes,
+      });
+    });
+
+    results.sort((a, b) => b.lookaheadGain - a.lookaheadGain);
+    return results;
+  }
+
+  rankedDepth1.sort((a, b) => b.informationGain - a.informationGain);
+  return rankedDepth1;
 }

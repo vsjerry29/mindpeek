@@ -51,6 +51,8 @@ function isDevDiagnosticsAllowed(req, enableDiagnostics = false) {
 export function createMindPeekApp({
   databasePath,
   knowledgeDatabasePath,
+  tursoClient,
+  disableRemoteSync = false,
   disableRateLimit = false,
   enableDiagnostics = false,
   aiGenerateFn = null,
@@ -60,18 +62,29 @@ export function createMindPeekApp({
   callGeminiFn,
   callGroqFn,
 } = {}) {
+  const dynamicVercelOrigins = [
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "",
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : "",
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "",
+  ].filter(Boolean);
+
   const ALLOWED_ORIGINS = new Set(
-    (
-      process.env.ALLOWED_ORIGINS ||
-      "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
-    )
-      .split(",")
-      .map((origin) => origin.trim())
-      .filter(Boolean)
+    [
+      ...(
+        process.env.ALLOWED_ORIGINS ||
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
+      )
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+      ...dynamicVercelOrigins,
+    ]
   );
 
   const app = express();
-  const store = new GameStore(databasePath);
+  const store = new GameStore(databasePath, { tursoClient, disableRemoteSync });
   const resolvedKbPath =
     knowledgeDatabasePath ?? (databasePath === ":memory:" ? ":memory:" : undefined);
   const knowledgeBase = new KnowledgeBase(resolvedKbPath);
@@ -174,12 +187,11 @@ export function createMindPeekApp({
         won: false,
         reason: turn.reason || "uncertain_insufficient_evidence",
         topCandidate: turn.topCandidate || null,
-        confidence: turn.confidence || 0,
         questionsAsked,
         maxQuestions: session.maxQuestions,
         wrongGuesses: session.wrongGuesses,
         score: finalScore,
-        provider: turn.provider || "local:bayesian-kb",
+        provider: turn.provider || "local:bayesian-v3",
         fallbackUsed: Boolean(turn.fallbackUsed),
         ...diagField,
       };
@@ -194,7 +206,6 @@ export function createMindPeekApp({
         summary: turn.summary || media.summary || null,
         imageUrl: media.imageUrl,
         wikiUrl: media.wikiUrl,
-        confidence: turn.confidence,
         reaction: "eureka",
         provider: turn.provider,
         fallbackUsed: Boolean(turn.fallbackUsed),
@@ -203,7 +214,12 @@ export function createMindPeekApp({
       session.status = "awaiting_guess_confirm";
       session.currentQuestion = null;
       session.currentAttribute = null;
-      session.pendingGuess = pendingGuess;
+      session.pendingGuess = {
+        ...pendingGuess,
+        _internalConfidence: turn.confidence,
+        _internalRawConfidence: turn.rawConfidence ?? turn.confidence,
+        _internalIndependentClues: turn.independentSupportClusters || 0,
+      };
       session.turnsSinceLastGuess = 0;
       store.saveSession(session);
       return pendingGuess;
@@ -218,7 +234,6 @@ export function createMindPeekApp({
       type: "question",
       question: turn.question,
       attribute: turn.attribute || null,
-      confidence: turn.confidence,
       reaction: turn.reaction,
       provider: turn.provider,
       fallbackUsed: Boolean(turn.fallbackUsed),
@@ -249,6 +264,7 @@ export function createMindPeekApp({
     store.acquireLock(sessionId);
     try {
       const turn = await resolveTurnForSession(session, req);
+      await store.pushSessionToRemote(sessionId).catch(() => {});
       return res.status(201).json({
         sessionId,
         sessionToken,
@@ -278,6 +294,7 @@ export function createMindPeekApp({
 
     let session;
     try {
+      await store.syncSessionFromRemote(sessionId).catch(() => {});
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -318,6 +335,7 @@ export function createMindPeekApp({
       session.turnsSinceLastGuess += 1;
 
       const turn = await resolveTurnForSession(session, req);
+      await store.pushSessionToRemote(sessionId).catch(() => {});
       return res.json({
         questionNumber: Math.min(session.answers.length + 1, session.maxQuestions),
         questionsAsked: session.answers.length,
@@ -344,10 +362,11 @@ export function createMindPeekApp({
     }
   });
 
-  app.post("/api/game/undo", (req, res) => {
+  app.post("/api/game/undo", async (req, res) => {
     const { sessionId, sessionToken } = req.body || {};
     let session;
     try {
+      await store.syncSessionFromRemote(sessionId).catch(() => {});
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -380,6 +399,7 @@ export function createMindPeekApp({
     session.wrongGuesses = prev.wrongGuesses;
     session.turnsSinceLastGuess = prev.turnsSinceLastGuess;
     store.saveSession(session);
+    await store.pushSessionToRemote(sessionId).catch(() => {});
 
     return res.json({
       type: "question",
@@ -401,6 +421,7 @@ export function createMindPeekApp({
 
     let session;
     try {
+      await store.syncSessionFromRemote(sessionId).catch(() => {});
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -428,9 +449,17 @@ export function createMindPeekApp({
         session.status = "won";
         session.finalScore = finalScore;
         store.saveSession(session);
+        await store.pushSessionToRemote(sessionId).catch(() => {});
 
-        // Non-blocking record of confirmed round
         if (!aiGenerateFn) {
+          hybridEngine.recordGuessOutcome({
+            session,
+            guess: session.pendingGuess.guess,
+            predictedConfidence: session.pendingGuess._internalConfidence,
+            rawConfidence: session.pendingGuess._internalRawConfidence,
+            independentClues: session.pendingGuess._internalIndependentClues,
+            correct: true,
+          });
           hybridEngine
             .recordRevealedOutcome({
               session,
@@ -440,6 +469,13 @@ export function createMindPeekApp({
             .catch(() => {});
         }
 
+        const {
+          _internalConfidence,
+          _internalRawConfidence,
+          _internalIndependentClues,
+          ...publicGuess
+        } = session.pendingGuess;
+
         return res.json({
           status: "won",
           won: true,
@@ -447,7 +483,18 @@ export function createMindPeekApp({
           maxQuestions: session.maxQuestions,
           wrongGuesses: session.wrongGuesses,
           score: finalScore,
-          guess: session.pendingGuess,
+          guess: publicGuess,
+        });
+      }
+
+      if (!aiGenerateFn) {
+        hybridEngine.recordGuessOutcome({
+          session,
+          guess: session.pendingGuess.guess,
+          predictedConfidence: session.pendingGuess._internalConfidence,
+          rawConfidence: session.pendingGuess._internalRawConfidence,
+          independentClues: session.pendingGuess._internalIndependentClues,
+          correct: false,
         });
       }
 
@@ -511,6 +558,7 @@ export function createMindPeekApp({
       }
 
       const turn = await resolveTurnForSession(session, req);
+      await store.pushSessionToRemote(sessionId).catch(() => {});
       return res.json({
         status: session.status,
         questionNumber: Math.min(session.answers.length + 1, session.maxQuestions),
@@ -538,6 +586,7 @@ export function createMindPeekApp({
 
     let session;
     try {
+      await store.syncSessionFromRemote(sessionId).catch(() => {});
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -551,6 +600,7 @@ export function createMindPeekApp({
 
     session.revealedAnswer = cleanReveal;
     store.saveSession(session);
+    await store.pushSessionToRemote(sessionId).catch(() => {});
 
     let learning = null;
     try {
@@ -570,8 +620,9 @@ export function createMindPeekApp({
     });
   });
 
-  app.get("/api/leaderboard", (_req, res) => {
+  app.get("/api/leaderboard", async (_req, res) => {
     try {
+      await store.syncLeaderboardFromRemote().catch(() => {});
       res.json(store.getLeaderboard(20));
     } catch (error) {
       console.error("Leaderboard read error:", sanitizeText(error?.message, 160));
@@ -579,14 +630,17 @@ export function createMindPeekApp({
     }
   });
 
-  app.post("/api/leaderboard", leaderboardWriteLimiter, (req, res) => {
+  app.post("/api/leaderboard", leaderboardWriteLimiter, async (req, res) => {
     const { sessionId, sessionToken, playerName } = req.body || {};
     try {
+      await store.syncSessionFromRemote(sessionId).catch(() => {});
       const entry = store.recordLeaderboardFromSession({
         sessionId,
         sessionToken,
         playerName,
       });
+      const updatedSession = store.getAuthorizedSession(sessionId, sessionToken);
+      await store.pushResultToRemote(entry, updatedSession).catch(() => {});
       const leaderboard = store.getLeaderboard(20);
       return res.status(201).json({ entry, leaderboard });
     } catch (error) {
