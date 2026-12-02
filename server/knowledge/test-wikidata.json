@@ -1,0 +1,107 @@
+[
+  {
+    "id": "Q1",
+    "labels": {
+      "en": {
+        "language": "en",
+        "value": "Lionel Messi"
+      }
+    },
+    "aliases": {
+      "en": [
+        {
+          "language": "en",
+          "value": "Messi"
+        }
+      ]
+    },
+    "claims": {
+      "P31": [
+        {
+          "mainsnak": {
+            "datavalue": {
+              "value": {
+                "id": "Q5"
+              }
+            }
+          }
+        }
+      ],
+      "P106": [
+        {
+          "mainsnak": {
+            "datavalue": {
+              "value": {
+                "id": "Q937857"
+              }
+            }
+          }
+        }
+      ],
+      "P27": [
+        {
+          "mainsnak": {
+            "datavalue": {
+              "value": {
+                "id": "Q414"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sitelinks": {
+      "enwiki": {
+        "site": "enwiki",
+        "title": "Lionel Messi"
+      }
+    }
+  },
+  {
+    "id": "Q2",
+    "labels": {
+      "en": {
+        "language": "en",
+        "value": "Cristiano Ronaldo"
+      }
+    },
+    "aliases": {
+      "en": [
+        {
+          "language": "en",
+          "value": "Ronaldo"
+        }
+      ]
+    },
+    "claims": {
+      "P31": [
+        {
+          "mainsnak": {
+            "datavalue": {
+              "value": {
+                "id": "Q5"
+              }
+            }
+          }
+        }
+      ],
+      "P106": [
+        {
+          "mainsnak": {
+            "datavalue": {
+              "value": {
+                "id": "Q937857"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sitelinks": {
+      "enwiki": {
+        "site": "enwiki",
+        "title": "Cristiano Ronaldo"
+      }
+    }
+  }
+]

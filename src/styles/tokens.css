@@ -1,0 +1,88 @@
+:root {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* Fluid Typographic Scale (360px -> 1440px+) */
+  --text-display: clamp(2.35rem, 1.7rem + 2.6vw, 3.65rem);
+  --text-h2: clamp(1.45rem, 1.2rem + 1.1vw, 2.05rem);
+  --text-h3: clamp(1.15rem, 1.05rem + 0.45vw, 1.375rem);
+  --text-body: clamp(0.95rem, 0.92rem + 0.16vw, 1.0625rem);
+  --text-sm: clamp(0.84rem, 0.82rem + 0.08vw, 0.9rem);
+
+  /* Light Palette (Default) */
+  --bg-outer: #EAE7FA;
+  --bg-canvas: #F7F6FE;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #ECE8FC;
+  --bg-organic: #E4DFFA;
+
+  --ink-primary: #161439;
+  --ink-secondary: #4C476E;
+  --ink-muted: #5F5A82;
+
+  --accent: #5B3DF5;
+  --accent-hover: #5033E6;
+  --accent-deep: #3E22C2;
+  --accent-brand: #5B3DF5;
+  --accent-soft: #EDE9FE;
+
+  --border: #DCD6F6;
+  --border-strong: #C5BCEE;
+
+  --success: #157F58;
+  --success-bg: #E7F7F0;
+  --danger: #C53050;
+  --danger-bg: #FDF0F3;
+
+  --mascot-halo: #D8D1FA;
+  --mascot-hood: #1A163D;
+  --mascot-ear: #2E2861;
+  --mascot-visor: #0F0C28;
+  --mascot-eye: #F3F0FF;
+  --mascot-paw: #1E1945;
+
+  --stage-shadow: 0 24px 60px -18px rgba(31, 22, 92, 0.16);
+  --card-shadow: 0 8px 24px -10px rgba(31, 22, 92, 0.09);
+  --focus-ring: 0 0 0 3px rgba(91, 61, 245, 0.38);
+
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg-outer: #0C0A1B;
+  --bg-canvas: #15122A;
+  --bg-surface: #1F1B3B;
+  --bg-subtle: #28234C;
+  --bg-organic: #221D42;
+
+  --ink-primary: #F3F1FF;
+  --ink-secondary: #C4BEE4;
+  --ink-muted: #A9A2CD;
+
+  --accent: #6345F7;
+  --accent-hover: #573AE8;
+  --accent-deep: #3D21BF;
+  --accent-brand: #A896FF;
+  --accent-soft: #2D2658;
+
+  --border: #332D5D;
+  --border-strong: #4A4282;
+
+  --success: #34D399;
+  --success-bg: #123328;
+  --danger: #FB7185;
+  --danger-bg: #3A1A26;
+
+  --mascot-halo: #2B2552;
+  --mascot-hood: #0D0B1F;
+  --mascot-ear: #231E49;
+  --mascot-visor: #060412;
+  --mascot-eye: #F3F1FF;
+  --mascot-paw: #110E28;
+
+  --stage-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.55);
+  --card-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.4);
+  --focus-ring: 0 0 0 3px rgba(168, 150, 255, 0.48);
+
+  color-scheme: dark;
+}
