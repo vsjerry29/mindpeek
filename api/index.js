@@ -1,12 +1,15 @@
 import { createMindPeekApp } from "../server/index.js";
 
-const { app, store } = createMindPeekApp();
+const { app, store, knowledgeSync, hybridEngine } = createMindPeekApp();
 
 export default async function handler(req, res) {
-  try {
-    await store.initRemote();
-  } catch {
-    // Allow local fallback path when optional remote DB sync is unconfigured
-  }
+  await Promise.allSettled([
+    store.initRemote(),
+    knowledgeSync
+      ?.syncFromRemote()
+      .then((synced) => {
+        if (synced) hybridEngine.refreshCalibrator();
+      }),
+  ]);
   return app(req, res);
 }

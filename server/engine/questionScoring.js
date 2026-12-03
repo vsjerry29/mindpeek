@@ -189,13 +189,20 @@ function calculateGeographicExplorationBoost({
     return 1.0;
   }
 
-  const originAlreadyProbed = Object.keys(knownAttributes).some((k) => {
+  const originEntries = Object.entries(knownAttributes).filter(([k]) => {
     const t = getQuestionDefinition(k).topic;
     return t === "geography" || t === "language";
   });
+  const originAlreadyProbed = originEntries.length > 0;
+  const positiveRegionConfirmed = Object.entries(knownAttributes).some(
+    ([k, v]) => k.startsWith("origin_") && (v === "YES" || v === "PROBABLY_YES")
+  );
 
   if (!originAlreadyProbed && questionsAsked >= 1 && questionsAsked <= 6) {
     return 1.24;
+  }
+  if (def.topic === "geography" && positiveRegionConfirmed && knownAttributes.multi_origin !== "YES") {
+    return 0.65;
   }
   return 1.0;
 }
@@ -217,6 +224,8 @@ export function scoreQuestion({
   attribute,
   informationGain,
   lookaheadGain = null,
+  conceptGain = 0,
+  reasoningMode = "hybrid",
   category = "anything",
   recentAttributes = [],
   askedAttributes = [],
@@ -276,9 +285,22 @@ export function scoreQuestion({
     lookaheadGain !== null && Number.isFinite(Number(lookaheadGain))
       ? Math.max(effectiveDepth1, Number(lookaheadGain))
       : effectiveDepth1;
-  const blendedGain = effectiveDepth1 * 0.6 + effectiveLookahead * 0.4;
+  const entityBlended = effectiveDepth1 * 0.6 + effectiveLookahead * 0.4;
+  const effectiveConceptGain = Math.max(0, Number(conceptGain) || 0);
 
-  const hasRealDiscrimination = blendedGain >= 0.015 || pairSplit > 0 || disagreement > 0.08;
+  const modeWeights =
+    reasoningMode === "concept"
+      ? { entity: 0.35, concept: 0.65 }
+      : reasoningMode === "entity"
+        ? { entity: 0.88, concept: 0.12 }
+        : { entity: 0.65, concept: 0.35 };
+  const blendedGain =
+    effectiveConceptGain > 0
+      ? entityBlended * modeWeights.entity + effectiveConceptGain * modeWeights.concept
+      : entityBlended;
+
+  const hasRealDiscrimination =
+    blendedGain >= 0.015 || effectiveConceptGain >= 0.08 || pairSplit > 0 || disagreement > 0.08;
   const gainComponent =
     blendedGain >= 0.015
       ? clamp(blendedGain, 0, 1.8)
@@ -286,14 +308,23 @@ export function scoreQuestion({
         ? Math.max(blendedGain, coverage * 0.015)
         : 0;
 
+  // When Concept Mode explores open-world concepts absent from the current small entity pool,
+  // prevent missing-candidate zeros from hiding critical category-level splits.
+  const openWorldFloor =
+    reasoningMode === "concept" && effectiveConceptGain >= 0.18 ? 0.62 : 0;
+  const effCoverage = Math.max(coverage, openWorldFloor);
+  const effBalance = Math.max(balance, openWorldFloor);
+  const effDisagreement = Math.max(disagreement, openWorldFloor);
+  const effRelevance = Math.max(relevance, openWorldFloor);
+
   const finalScore =
     gainComponent *
     clamp(reliability) *
-    (0.3 + 0.7 * coverage) *
-    (0.35 + 0.65 * balance) *
-    (0.35 + 0.65 * disagreement) *
+    (0.3 + 0.7 * effCoverage) *
+    (0.35 + 0.65 * effBalance) *
+    (0.35 + 0.65 * effDisagreement) *
     (1 + 0.25 * pairSplit) *
-    (0.35 + 0.65 * relevance) *
+    (0.35 + 0.65 * effRelevance) *
     (0.65 + 0.35 * priority) *
     (0.6 + 0.4 * answerability) *
     topic *
@@ -310,6 +341,8 @@ export function scoreQuestion({
     tier: getQuestionTier(attribute),
     informationGain: effectiveDepth1,
     lookaheadGain: effectiveLookahead,
+    conceptGain: effectiveConceptGain,
+    reasoningMode,
     reliability,
     coverage,
     balance,
@@ -331,6 +364,8 @@ export function rankQuestions({
   questions,
   informationGainMap,
   lookaheadGainMap = {},
+  conceptGainMap = {},
+  reasoningMode = "hybrid",
   category = "anything",
   recentAttributes = [],
   askedAttributes = [],
@@ -348,6 +383,8 @@ export function rankQuestions({
         attribute,
         informationGain: informationGainMap[attribute] ?? 0,
         lookaheadGain: lookaheadGainMap[attribute] ?? null,
+        conceptGain: conceptGainMap[attribute] ?? 0,
+        reasoningMode,
         category,
         recentAttributes,
         askedAttributes,

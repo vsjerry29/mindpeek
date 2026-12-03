@@ -54,6 +54,89 @@ export class TursoHttpClient {
     return Boolean(this.endpoint && this.authToken && typeof this.fetchFn === "function");
   }
 
+  async checkHealth() {
+    if (!this.endpoint && !this.authToken) {
+      return {
+        configured: false,
+        healthy: false,
+        errorCode: "not_configured",
+        message: "Turso remote environment variables are not configured.",
+      };
+    }
+    if (!this.enabled) {
+      return {
+        configured: true,
+        healthy: false,
+        errorCode: "incomplete_config",
+        message: "Turso URL or auth token is incomplete.",
+      };
+    }
+
+    try {
+      const response = await this.fetchFn(this.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          requests: [
+            { type: "execute", stmt: { sql: "SELECT 1 AS ok" } },
+            { type: "close" },
+          ],
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+
+      if (!response?.ok) {
+        const errText = await (response?.text?.().catch(() => "") || "");
+        const isAuthErr =
+          response?.status === 401 ||
+          response?.status === 403 ||
+          /unauthorized|jwt|invalid/i.test(errText);
+        return {
+          configured: true,
+          healthy: false,
+          status: response?.status || 0,
+          errorCode: isAuthErr
+            ? "turso_auth_unauthorized"
+            : `turso_http_${response?.status || "error"}`,
+          message: isAuthErr
+            ? "Turso remote auth failed (HTTP 401/403 — invalid or rotated JWT token)."
+            : `Turso remote ping returned HTTP ${response?.status || "unknown"}.`,
+        };
+      }
+
+      const payload = await response.json();
+      const first = payload?.results?.[0];
+      if (first?.type === "error") {
+        return {
+          configured: true,
+          healthy: false,
+          status: response.status,
+          errorCode: "turso_query_error",
+          message: String(first.error?.message || "Turso query execution error").slice(0, 140),
+        };
+      }
+
+      return {
+        configured: true,
+        healthy: true,
+        status: response.status,
+        errorCode: null,
+        message: "Turso remote database reachable and authenticated.",
+      };
+    } catch (error) {
+      return {
+        configured: true,
+        healthy: false,
+        status: 0,
+        errorCode: error?.name === "TimeoutError" ? "turso_timeout" : "turso_network_error",
+        message: String(error?.message || "Turso health check failed").slice(0, 140),
+      };
+    }
+  }
+
   async executeBatch(statements = []) {
     if (!this.enabled || !Array.isArray(statements) || statements.length === 0) {
       return [];

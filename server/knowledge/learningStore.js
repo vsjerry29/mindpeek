@@ -318,4 +318,109 @@ export class LearningStore {
       calibrationSampleCount: this.getCalibrationHistory(500).length,
     };
   }
+
+  exportSyncSnapshot(calibrationLimit = 150) {
+    const questionStats = this.allQuestionStatsStmt.all().map((r) => ({
+      attribute: r.attribute,
+      timesAsked: Number(r.times_asked || 0),
+      totalInfoGain: Number(r.total_info_gain || 0),
+      avgInfoGain: Number(r.avg_info_gain || 0),
+      unknownCount: Number(r.unknown_count || 0),
+      unknownRate: Number(r.unknown_rate || 0),
+      usefulSplitCount: Number(r.useful_split_count || 0),
+      updatedAt: r.updated_at || new Date().toISOString(),
+    }));
+
+    const answerReliability = this.db
+      .prepare("SELECT * FROM answer_reliability_stats ORDER BY total_answers DESC LIMIT 200")
+      .all()
+      .map((r) => ({
+        key: r.attr_cat_key,
+        attribute: r.attribute,
+        category: r.category,
+        totalAnswers: Number(r.total_answers || 0),
+        unknownAnswers: Number(r.unknown_answers || 0),
+        contradictionAnswers: Number(r.contradiction_answers || 0),
+        empiricalReliability: Number(r.empirical_reliability || 0.9),
+        updatedAt: r.updated_at || new Date().toISOString(),
+      }));
+
+    const calibrationOutcomes = this.db
+      .prepare(
+        `SELECT session_id AS sessionId, category, predicted_confidence AS predictedConfidence,
+                raw_confidence AS rawConfidence, independent_clues AS independentClues,
+                correct, created_at AS createdAt
+         FROM calibration_outcomes ORDER BY id DESC LIMIT ?`
+      )
+      .all(Math.min(Math.max(Number(calibrationLimit) || 150, 1), 300));
+
+    return {
+      questionStats,
+      answerReliability,
+      calibrationOutcomes,
+    };
+  }
+
+  importSyncSnapshot(snapshot = {}) {
+    if (!snapshot || typeof snapshot !== "object") return;
+    const nowIso = new Date().toISOString();
+
+    for (const q of snapshot.questionStats || []) {
+      if (!q?.attribute) continue;
+      const prev = this.getQuestionStatStmt.get(q.attribute);
+      if (prev && Number(prev.times_asked || 0) >= Number(q.timesAsked || 0)) continue;
+      this.upsertQuestionStatStmt.run(
+        q.attribute,
+        Number(q.timesAsked || 0),
+        Number(q.totalInfoGain || 0),
+        Number(q.avgInfoGain || 0),
+        Number(q.unknownCount || 0),
+        Number(q.unknownRate || 0),
+        Number(q.usefulSplitCount || 0),
+        q.updatedAt || nowIso
+      );
+    }
+
+    for (const r of snapshot.answerReliability || []) {
+      if (!r?.key || !r?.attribute) continue;
+      const prev = this.getReliabilityStmt.get(r.key);
+      if (prev && Number(prev.total_answers || 0) >= Number(r.totalAnswers || 0)) continue;
+      this.upsertReliabilityStmt.run(
+        r.key,
+        r.attribute,
+        r.category || "anything",
+        Number(r.totalAnswers || 0),
+        Number(r.unknownAnswers || 0),
+        Number(r.contradictionAnswers || 0),
+        Number(r.empiricalReliability || 0.9),
+        r.updatedAt || nowIso
+      );
+    }
+
+    if (Array.isArray(snapshot.calibrationOutcomes) && snapshot.calibrationOutcomes.length > 0) {
+      const existingRows = this.db
+        .prepare("SELECT session_id, created_at, predicted_confidence FROM calibration_outcomes ORDER BY id DESC LIMIT 300")
+        .all();
+      const existingSig = new Set(
+        existingRows.map((row) => `${row.session_id || ""}::${row.created_at || ""}::${row.predicted_confidence}`)
+      );
+      for (const c of [...snapshot.calibrationOutcomes].reverse()) {
+        const sig = `${c.sessionId || ""}::${c.createdAt || ""}::${c.predictedConfidence}`;
+        if (existingSig.has(sig)) continue;
+        existingSig.add(sig);
+        this.insertCalibrationStmt.run(
+          c.sessionId || null,
+          c.category || "anything",
+          clamp(Number(c.predictedConfidence ?? 0.5), 0, 1),
+          clamp(Number(c.rawConfidence ?? c.predictedConfidence ?? 0.5), 0, 1),
+          Number(c.independentClues || 0),
+          c.correct ? 1 : 0,
+          c.createdAt || nowIso
+        );
+      }
+    }
+
+    this.statsCache = null;
+    this.reliabilityCache = null;
+  }
 }

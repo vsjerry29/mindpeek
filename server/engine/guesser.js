@@ -281,7 +281,19 @@ export class Guesser {
         answersAfterLastReject,
       });
 
-      if (turnsSinceLastGuess < recovery.requiredTurns) {
+      const canExhaustedTest =
+        questionsRemaining === 0 &&
+        questionsAsked < maxQuestions &&
+        rejectedHistory.length <= 1 &&
+        metrics.strongContradictions === 0 &&
+        metrics.unknownProbability <= 0.65 &&
+        ((metrics.supportingClues >= 3 && top.probability >= 0.18) ||
+          (metrics.supportingClues >= 2 &&
+            metrics.independentSupportClusters >= 2 &&
+            top.probability >= 0.35 &&
+            gap >= 0.2));
+
+      if (!canExhaustedTest && turnsSinceLastGuess < recovery.requiredTurns) {
         return {
           ...baseOut,
           shouldGuess: false,
@@ -293,7 +305,7 @@ export class Guesser {
         };
       }
 
-      if (recovery.relatedToRejected && recovery.distinguishingClues < 1) {
+      if (!canExhaustedTest && recovery.relatedToRejected && recovery.distinguishingClues < 1) {
         return {
           ...baseOut,
           shouldGuess: false,
@@ -305,8 +317,8 @@ export class Guesser {
       }
     }
 
-    // 2b. Suppress guess when dominant candidates are incomplete sparse stubs
-    if (selfCorrection?.suppressGuess) {
+    // 2b. Suppress guess when dominant candidates are incomplete sparse stubs (unless pool is exhausted with strong clues)
+    if (selfCorrection?.suppressGuess && !(questionsRemaining === 0 && metrics.supportingClues >= 5)) {
       return {
         ...baseOut,
         shouldGuess: false,
@@ -315,8 +327,27 @@ export class Guesser {
       };
     }
 
-    // 3. Minimum questions guard
-    if (questionsAsked < this.minimumQuestions) {
+    const uniqueExhaustedLead =
+      questionsRemaining === 0 &&
+      questionsAsked < maxQuestions &&
+      questionsAsked >= 2 &&
+      (rejectedHistory.length === 0 || (rejectedHistory.length === 1 && turnsSinceLastGuess >= 0)) &&
+      metrics.supportingClues >= 2 &&
+      metrics.strongContradictions === 0 &&
+      metrics.unknownProbability <= 0.55 &&
+      top.probability >= 0.18;
+
+    const exhaustedPostRejectLead =
+      questionsRemaining === 0 &&
+      questionsAsked < maxQuestions &&
+      rejectedHistory.length === 1 &&
+      metrics.supportingClues >= 3 &&
+      metrics.strongContradictions === 0 &&
+      metrics.unknownProbability <= 0.65 &&
+      top.probability >= 0.18;
+
+    // 3. Minimum questions guard (only bypassed if zero valid questions remain AND a unique decisive lead stands alone)
+    if (questionsAsked < this.minimumQuestions && !uniqueExhaustedLead) {
       return {
         ...baseOut,
         shouldGuess: false,
@@ -335,7 +366,7 @@ export class Guesser {
       };
     }
 
-    if (metrics.supportingClues < this.minimumSupportingClues) {
+    if (metrics.supportingClues < this.minimumSupportingClues && !uniqueExhaustedLead) {
       return {
         ...baseOut,
         shouldGuess: false,
@@ -344,7 +375,7 @@ export class Guesser {
       };
     }
 
-    if (metrics.independentSupportClusters < this.minimumIndependentClusters) {
+    if (metrics.independentSupportClusters < this.minimumIndependentClusters && !uniqueExhaustedLead) {
       return {
         ...baseOut,
         shouldGuess: false,
@@ -353,7 +384,11 @@ export class Guesser {
       };
     }
 
-    if (metrics.unknownProbability > this.maxUnknownProbability) {
+    if (
+      metrics.unknownProbability > this.maxUnknownProbability &&
+      !exhaustedPostRejectLead &&
+      !uniqueExhaustedLead
+    ) {
       return {
         ...baseOut,
         shouldGuess: false,
@@ -403,13 +438,22 @@ export class Guesser {
     const noHighValueSplitLeft = nextQuestionValue < 0.08 || questionsRemaining === 0;
     const exhaustedDecisiveLead =
       noHighValueSplitLeft &&
-      metrics.calibratedConfidence >= 0.56 &&
-      metrics.rawPosterior >= 0.56 &&
-      gap >= Math.max(0.22, this.gapThreshold) &&
-      metrics.supportingClues >= 5 &&
-      metrics.independentSupportClusters >= 3 &&
       metrics.strongContradictions === 0 &&
-      metrics.unknownProbability <= 0.16;
+      (questionsRemaining === 0
+        ? uniqueExhaustedLead ||
+          exhaustedPostRejectLead ||
+          (metrics.supportingClues >= 4 &&
+            metrics.independentSupportClusters >= 2 &&
+            metrics.unknownProbability <= 0.32 &&
+            top.probability >= 0.22 &&
+            metrics.calibratedConfidence >= 0.24)
+        : metrics.calibratedConfidence >= 0.56 &&
+          metrics.rawPosterior >= 0.56 &&
+          metrics.supportingClues >= 4 &&
+          metrics.independentSupportClusters >= 2 &&
+          metrics.unknownProbability <= 0.32 &&
+          top.probability >= 0.32 &&
+          gap >= Math.max(0.2, this.gapThreshold));
 
     if (multiSignalReady || exhaustedDecisiveLead) {
       return {

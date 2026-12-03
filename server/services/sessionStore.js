@@ -251,9 +251,69 @@ export class GameStore {
     `);
   }
 
+  _recordRemoteOutcome(ok, error = null) {
+    if (ok) {
+      this.lastRemoteError = null;
+      return;
+    }
+    const msg = String(error?.message || "Unknown Turso error").slice(0, 160);
+    const isAuth = /401|403|unauthorized|jwt/i.test(msg);
+    this.lastRemoteError = {
+      code: isAuth ? "turso_auth_unauthorized" : "turso_remote_error",
+      message: isAuth
+        ? "Turso authentication failed (HTTP 401 / invalid JWT token)."
+        : msg,
+      at: new Date().toISOString(),
+    };
+  }
+
+  getPersistenceStatus() {
+    const serverless = process.env.VERCEL === "1";
+    const remoteEnabled = Boolean(this.turso?.enabled);
+    const remoteHealthy = remoteEnabled && !this.lastRemoteError && Boolean(this.remoteReady);
+    return {
+      runtime: serverless ? "vercel_serverless" : "local_node",
+      localDatabaseMode: serverless ? "ephemeral_memory" : "sqlite_file",
+      remoteConfigured: Boolean(this.turso?.endpoint || this.turso?.authToken || remoteEnabled),
+      remoteEnabled,
+      remoteReady: Boolean(this.remoteReady),
+      remoteHealthy,
+      remoteError: this.lastRemoteError || null,
+      durableAcrossRestarts: serverless ? remoteHealthy : true,
+    };
+  }
+
+  async checkPersistenceHealth({ probeRemote = false } = {}) {
+    const base = this.getPersistenceStatus();
+    if (!this.turso?.enabled) {
+      return base;
+    }
+    if (probeRemote || (!this.remoteReady && !this.lastRemoteError)) {
+      const check = await this.turso.checkHealth();
+      if (check.healthy) {
+        this._recordRemoteOutcome(true);
+      } else {
+        this._recordRemoteOutcome(false, new Error(`${check.errorCode}: ${check.message}`));
+      }
+      return {
+        ...this.getPersistenceStatus(),
+        remoteHealthy: check.healthy,
+        lastProbe: {
+          healthy: check.healthy,
+          status: check.status || 0,
+          errorCode: check.errorCode || null,
+          message: check.message,
+        },
+      };
+    }
+    return base;
+  }
+
   async initRemote() {
-    if (!this.turso?.enabled || this.remoteReady) return false;
-    await this.turso.executeBatch([
+    if (!this.turso?.enabled) return false;
+    if (this.remoteReady) return true;
+    try {
+      await this.turso.executeBatch([
       {
         sql: `CREATE TABLE IF NOT EXISTS game_results (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -295,60 +355,28 @@ export class GameStore {
           expires_at TEXT NOT NULL
         )`,
       },
-    ]);
-    this.remoteReady = true;
-    return true;
+      ]);
+      this.remoteReady = true;
+      this._recordRemoteOutcome(true);
+      return true;
+    } catch (error) {
+      this._recordRemoteOutcome(false, error);
+      throw error;
+    }
   }
 
   async syncSessionFromRemote(sessionId) {
     if (!this.turso?.enabled || !sessionId) return;
-    await this.initRemote();
-    const res = await this.turso.execute(
-      "SELECT * FROM sessions WHERE session_id = ?",
-      [sessionId]
-    );
-    const row = res?.rows?.[0];
-    if (!row) return;
-    this.insertSessionStmt.run(
-      row.session_id,
-      row.token_hash,
-      row.category,
-      Number(row.max_questions),
-      row.status,
-      row.answers_json,
-      row.rejected_guesses_json,
-      row.undo_stack_json,
-      row.engine_state_json || "{}",
-      row.current_question || null,
-      row.current_attribute || null,
-      row.pending_guess_json || null,
-      Number(row.wrong_guesses || 0),
-      Number(row.turns_since_last_guess || 0),
-      Number(row.ai_calls_used || 0),
-      row.final_score !== null && row.final_score !== undefined ? Number(row.final_score) : null,
-      row.revealed_answer || null,
-      Number(row.score_submitted || 0),
-      row.locked_until || null,
-      row.created_at,
-      row.expires_at
-    );
-  }
-
-  async pushSessionToRemote(sessionId) {
-    if (!this.turso?.enabled || !sessionId) return;
-    await this.initRemote();
-    const row = this.getSessionStmt.get(sessionId);
-    if (!row) return;
-    await this.turso.execute(
-      `INSERT OR REPLACE INTO sessions (
-        session_id, token_hash, category, max_questions, status,
-        answers_json, rejected_guesses_json, undo_stack_json, engine_state_json,
-        current_question, current_attribute, pending_guess_json,
-        wrong_guesses, turns_since_last_guess, ai_calls_used,
-        final_score, revealed_answer, score_submitted, locked_until,
-        created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
+    try {
+      await this.initRemote();
+      const res = await this.turso.execute(
+        "SELECT * FROM sessions WHERE session_id = ?",
+        [sessionId]
+      );
+      this._recordRemoteOutcome(true);
+      const row = res?.rows?.[0];
+      if (!row) return;
+      this.insertSessionStmt.run(
         row.session_id,
         row.token_hash,
         row.category,
@@ -357,71 +385,132 @@ export class GameStore {
         row.answers_json,
         row.rejected_guesses_json,
         row.undo_stack_json,
-        row.engine_state_json,
-        row.current_question,
-        row.current_attribute,
-        row.pending_guess_json,
-        Number(row.wrong_guesses),
-        Number(row.turns_since_last_guess),
-        Number(row.ai_calls_used),
-        row.final_score,
-        row.revealed_answer,
-        Number(row.score_submitted),
-        row.locked_until,
+        row.engine_state_json || "{}",
+        row.current_question || null,
+        row.current_attribute || null,
+        row.pending_guess_json || null,
+        Number(row.wrong_guesses || 0),
+        Number(row.turns_since_last_guess || 0),
+        Number(row.ai_calls_used || 0),
+        row.final_score !== null && row.final_score !== undefined ? Number(row.final_score) : null,
+        row.revealed_answer || null,
+        Number(row.score_submitted || 0),
+        row.locked_until || null,
         row.created_at,
-        row.expires_at,
-      ]
-    );
+        row.expires_at
+      );
+    } catch (error) {
+      this._recordRemoteOutcome(false, error);
+      throw error;
+    }
+  }
+
+  async pushSessionToRemote(sessionId) {
+    if (!this.turso?.enabled || !sessionId) return;
+    try {
+      await this.initRemote();
+      const row = this.getSessionStmt.get(sessionId);
+      if (!row) return;
+      await this.turso.execute(
+        `INSERT OR REPLACE INTO sessions (
+          session_id, token_hash, category, max_questions, status,
+          answers_json, rejected_guesses_json, undo_stack_json, engine_state_json,
+          current_question, current_attribute, pending_guess_json,
+          wrong_guesses, turns_since_last_guess, ai_calls_used,
+          final_score, revealed_answer, score_submitted, locked_until,
+          created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          row.session_id,
+          row.token_hash,
+          row.category,
+          Number(row.max_questions),
+          row.status,
+          row.answers_json,
+          row.rejected_guesses_json,
+          row.undo_stack_json,
+          row.engine_state_json,
+          row.current_question,
+          row.current_attribute,
+          row.pending_guess_json,
+          Number(row.wrong_guesses),
+          Number(row.turns_since_last_guess),
+          Number(row.ai_calls_used),
+          row.final_score,
+          row.revealed_answer,
+          Number(row.score_submitted),
+          row.locked_until,
+          row.created_at,
+          row.expires_at,
+        ]
+      );
+      this._recordRemoteOutcome(true);
+    } catch (error) {
+      this._recordRemoteOutcome(false, error);
+      throw error;
+    }
   }
 
   async syncLeaderboardFromRemote(limit = 200) {
     if (!this.turso?.enabled) return;
-    await this.initRemote();
-    const res = await this.turso.execute(
-      "SELECT * FROM game_results ORDER BY id DESC LIMIT ?",
-      [limit]
-    );
-    for (const row of res?.rows || []) {
-      this.upsertResultRemoteSyncStmt.run(
-        Number(row.id),
-        row.session_id,
-        row.player_name,
-        row.player_key,
-        row.category,
-        row.target_guess,
-        row.revealed_answer,
-        Number(row.won),
-        Number(row.questions_asked),
-        Number(row.wrong_guesses || 0),
-        Number(row.score),
-        row.created_at
+    try {
+      await this.initRemote();
+      const res = await this.turso.execute(
+        "SELECT * FROM game_results ORDER BY id DESC LIMIT ?",
+        [limit]
       );
+      this._recordRemoteOutcome(true);
+      for (const row of res?.rows || []) {
+        this.upsertResultRemoteSyncStmt.run(
+          Number(row.id),
+          row.session_id,
+          row.player_name,
+          row.player_key,
+          row.category,
+          row.target_guess,
+          row.revealed_answer,
+          Number(row.won),
+          Number(row.questions_asked),
+          Number(row.wrong_guesses || 0),
+          Number(row.score),
+          row.created_at
+        );
+      }
+    } catch (error) {
+      this._recordRemoteOutcome(false, error);
+      throw error;
     }
   }
 
   async pushResultToRemote(entry, session) {
     if (!this.turso?.enabled || !entry || !session) return;
-    await this.initRemote();
-    await this.turso.execute(
-      `INSERT OR IGNORE INTO game_results (
-        session_id, player_name, player_key, category, target_guess,
-        revealed_answer, won, questions_asked, wrong_guesses, score, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        session.sessionId,
-        entry.playerName,
-        entry.playerName.toLowerCase(),
-        session.category,
-        entry.targetGuess,
-        entry.revealedAnswer,
-        entry.won ? 1 : 0,
-        entry.questionsAsked,
-        session.wrongGuesses,
-        entry.score,
-        entry.createdAt,
-      ]
-    );
-    await this.pushSessionToRemote(session.sessionId);
+    try {
+      await this.initRemote();
+      await this.turso.execute(
+        `INSERT OR IGNORE INTO game_results (
+          session_id, player_name, player_key, category, target_guess,
+          revealed_answer, won, questions_asked, wrong_guesses, score, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          session.sessionId,
+          entry.playerName,
+          entry.playerName.toLowerCase(),
+          session.category,
+          entry.targetGuess,
+          entry.revealedAnswer,
+          entry.won ? 1 : 0,
+          entry.questionsAsked,
+          session.wrongGuesses,
+          entry.score,
+          entry.createdAt,
+        ]
+      );
+      await this.pushSessionToRemote(session.sessionId);
+      this._recordRemoteOutcome(true);
+    } catch (error) {
+      this._recordRemoteOutcome(false, error);
+      throw error;
+    }
   }
 
   cleanupExpired() {

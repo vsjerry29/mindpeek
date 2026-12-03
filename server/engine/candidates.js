@@ -46,6 +46,7 @@ export class CandidatePool {
     this.excludedIds = new Set(excludedIds);
     this.excludedKeys = new Set(excludedKeys.map(normalizeEntityKey).filter(Boolean));
     this.answersHistory = [];
+    this.impliedKnown = {};
 
     if (entities && typeof entities[Symbol.iterator] === "function") {
       this.addMany(entities);
@@ -116,7 +117,8 @@ export class CandidatePool {
     const summary = scoreEntityEvidence(
       entity,
       this.answersHistory,
-      DEFAULT_RELIABILITY
+      DEFAULT_RELIABILITY,
+      this.impliedKnown
     );
     return this._applyEvidenceSummary(
       {
@@ -133,9 +135,18 @@ export class CandidatePool {
       const summary = scoreEntityEvidence(
         record.entity,
         this.answersHistory,
-        DEFAULT_RELIABILITY
+        DEFAULT_RELIABILITY,
+        this.impliedKnown
       );
       this._applyEvidenceSummary(record, summary);
+    }
+  }
+
+  setImpliedKnown(expandedKnown = {}, { recompute = true } = {}) {
+    this.impliedKnown = expandedKnown && typeof expandedKnown === "object" ? { ...expandedKnown } : {};
+    if (recompute) {
+      this._recomputeAllEvidence();
+      this.normalize();
     }
   }
 

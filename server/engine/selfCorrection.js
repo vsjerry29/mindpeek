@@ -25,6 +25,7 @@ export class SelfCorrectionMonitor {
     rejectedHistory = [],
     knownAttributes = {},
     entropy = 0,
+    conceptState = null,
     availableAttributes = [],
   }) {
     const unknownStats =
@@ -131,6 +132,27 @@ export class SelfCorrectionMonitor {
     // 9. Post-rejection pivot check: ensure we actively search outside rejected space
     if (rejectedHistory.length > 0 && candidatePool.size < 6) {
       signals.push("post_rejection_sparse_pool");
+      expandCandidatePool = true;
+    }
+
+    // 10. Static question exhaustion or unresolved high-entropy concept space
+    if (
+      availableAttributes.length === 0 ||
+      (answers.length >= 4 && conceptState && conceptState.entropy >= 1.35 && candidatePool.size <= 15)
+    ) {
+      signals.push("unresolved_concept_or_static_exhausted");
+      expandCandidatePool = true;
+    }
+
+    // 11. Detect candidate pool skew toward contradicted medium (e.g. cartoons dominating when animated=false or unresolved)
+    if (
+      category === "characters" &&
+      knownAttributes?.fictional === "YES" &&
+      knownAttributes?.animated !== "YES" &&
+      ranked.length >= 2 &&
+      ranked.slice(0, 2).every((c) => c.entity?.attributes?.animated === true || c.entity?.attributes?.comic_character === true)
+    ) {
+      signals.push("candidate_pool_medium_skew");
       expandCandidatePool = true;
     }
 

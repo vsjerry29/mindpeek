@@ -1,6 +1,10 @@
 import { CandidatePool } from "../engine/candidates.js";
 import { ConfidenceCalibrator } from "../engine/calibration.js";
-import { buildSessionEvidenceState } from "../engine/evidenceState.js";
+import {
+  decideReasoningMode,
+  evaluateConceptQuestionGain,
+  getUnresolvedSemanticDimensions,
+} from "../engine/conceptPlanner.js";
 import { Game, DEFAULT_MAX_QUESTIONS } from "../engine/game.js";
 import {
   getCategoryAttributes,
@@ -8,10 +12,11 @@ import {
   isRedundant,
   propagateImplications,
 } from "../engine/questionGraph.js";
+import { getCanonicalQuestionIntent } from "../engine/questionLanguage.js";
 import {
-  getCanonicalQuestionIntent,
-  validateSimpleQuestion,
-} from "../engine/questionLanguage.js";
+  evaluateQuestionQualityGate,
+  getGateValidatedStaticAttributes,
+} from "../engine/questionQualityGate.js";
 import { evaluateQuestionInformationGain } from "../engine/questionSelector.js";
 import { scoreQuestion } from "../engine/questionScoring.js";
 import {
@@ -31,7 +36,8 @@ import {
 import { TRUST_LEVELS } from "../knowledge/schema.js";
 import { seedKnowledgeBase } from "../knowledge/seedData.js";
 import {
-  detectQuestionIssue,
+  getApiUsageStats,
+  getProviderHealthStatus,
   normalizeEntityKey,
   proposeCandidatesAndQuestions,
   sanitizeText,
@@ -67,18 +73,24 @@ function formatArticleLabel(label, category) {
 export class HybridEngine {
   constructor({
     knowledgeBase,
+    knowledgeSync = null,
     externalRetriever = new ExternalKnowledgeRetriever(),
     proposeFn = proposeCandidatesAndQuestions,
     callGeminiFn,
     callGroqFn,
   } = {}) {
     this.knowledgeBase = knowledgeBase;
+    this.knowledgeSync = knowledgeSync;
     this.externalRetriever = externalRetriever;
     this.proposeFn = proposeFn;
     this.callGeminiFn = callGeminiFn;
     this.callGroqFn = callGroqFn;
 
     seedKnowledgeBase(this.knowledgeBase);
+    this.refreshCalibrator();
+  }
+
+  refreshCalibrator() {
     const calHistory =
       this.knowledgeBase?.learning?.getCalibrationHistory?.(500) || [];
     this.calibrator = new ConfidenceCalibrator(calHistory);
@@ -204,8 +216,40 @@ export class HybridEngine {
     return rawCandidate;
   }
 
-  _scoreDynamicQuestionOverActivePool({ game, lq, attrHint, answers, expandedKnown, questionStatsMap }) {
-    const entityMap = lq.entityAnswers || {};
+  _normalizeEntityAnswersMap(entityAnswers) {
+    if (!entityAnswers) return {};
+    if (Array.isArray(entityAnswers)) {
+      const out = {};
+      for (const item of entityAnswers) {
+        if (!item?.label) continue;
+        const val =
+          typeof item.value === "boolean"
+            ? item.value
+            : String(item.value).toLowerCase() === "true";
+        out[normalizeEntityKey(item.label)] = val;
+      }
+      return out;
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(entityAnswers)) {
+      if (typeof v === "boolean") out[normalizeEntityKey(k)] = v;
+      else if (v === "true" || v === "false") out[normalizeEntityKey(k)] = v === "true";
+    }
+    return out;
+  }
+
+  _scoreDynamicQuestionOverActivePool({
+    game,
+    lq,
+    attrHint,
+    answers,
+    expandedKnown,
+    conceptState,
+    reasoningMode,
+    justRejected = false,
+    questionStatsMap,
+  }) {
+    const entityMap = this._normalizeEntityAnswersMap(lq.entityAnswers);
     // Focus IG computation over the active plausible pool (top 14 candidates by weight/support)
     // so irrelevant tail items lacking dynamic tags do not zero-out real discriminators.
     const ranked = game.candidates.getRanked(14);
@@ -230,11 +274,23 @@ export class HybridEngine {
       },
     });
 
+    const conceptGain = evaluateConceptQuestionGain(attrHint, conceptState, game.category);
+    const strongEntitySplit = igResult.informationGain >= 0.12 && igResult.knownMass >= 0.15;
+    const blendedGain = strongEntitySplit
+      ? Math.max(igResult.informationGain, conceptGain, 0.25)
+      : reasoningMode === "concept"
+        ? Math.max(conceptGain, igResult.informationGain * 0.75, 0.24)
+        : reasoningMode === "entity"
+          ? Math.max(igResult.informationGain, conceptGain * 0.45, 0.16)
+          : Math.max(igResult.informationGain * 0.65 + conceptGain * 0.55, 0.2);
+
     const scored = scoreQuestion({
       candidatePool: activePool,
       attribute: attrHint,
-      informationGain: Math.max(igResult.informationGain, 0.2),
-      lookaheadGain: Math.max(igResult.informationGain, 0.2),
+      informationGain: blendedGain,
+      lookaheadGain: blendedGain,
+      conceptGain,
+      reasoningMode: strongEntitySplit || justRejected ? "entity" : reasoningMode,
       category: game.category,
       recentAttributes: answers.slice(-3).map((a) => a.attribute).filter(Boolean),
       askedAttributes: answers.map((a) => a.attribute).filter(Boolean),
@@ -245,13 +301,422 @@ export class HybridEngine {
       questionStats: questionStatsMap,
     });
 
-    const boost = igResult.knownMass >= 0.25 ? 0.14 : 0.05;
+    const boost = strongEntitySplit
+      ? 0.28
+      : igResult.knownMass >= 0.25
+        ? 0.16
+        : reasoningMode === "concept"
+          ? 0.12
+          : 0.06;
+    const baseScore = Math.max(scored.score, 0.06) + boost;
     return {
       igResult,
-      score: Math.max(scored.score, 0.06) + boost,
+      conceptGain,
+      entityMap,
+      score: strongEntitySplit ? Math.max(baseScore, 0.74) : baseScore,
       cluster: scored.cluster,
       tier: scored.tier,
     };
+  }
+
+  async _executeDiscoveryCycle({
+    game,
+    answers,
+    semanticState,
+    conceptState,
+    modeInfo,
+    signals,
+    updatedDiscovered,
+    stagnationPivot = false,
+    queriedFallbackQueries = [],
+  }) {
+    const expandedKnown = semanticState.expandedKnown;
+    const hasInjectedAi =
+      this.proposeFn !== proposeCandidatesAndQuestions ||
+      Boolean(this.callGeminiFn) ||
+      Boolean(this.callGroqFn);
+    const aiHealth = hasInjectedAi ? null : getProviderHealthStatus();
+    const anyAiReady =
+      hasInjectedAi || Boolean(aiHealth?.gemini?.ready || aiHealth?.groq?.ready);
+
+    let discovery;
+    if (typeof this.proposeFn === "function" && anyAiReady) {
+      discovery = await this.proposeFn(
+        {
+          category: game.category,
+          answers,
+          rejectedGuesses: semanticState.rejectedLabels,
+          currentLeaders: game
+            .getTopCandidates(4)
+            .filter((c) => c.supportingClues >= 1)
+            .map((c) => ({
+              label: c.label,
+              probability: Number(c.probability.toFixed(3)),
+            })),
+          knownAttributes: expandedKnown,
+          unresolvedDimensions: semanticState.unresolvedDimensions,
+          conceptHypotheses: (conceptState?.plausibleConcepts || []).slice(0, 5).map((c) => ({
+            id: c.id,
+            label: c.label,
+            probability: c.probability,
+          })),
+          reasoningMode: stagnationPivot ? "concept_recovery_pivot" : modeInfo.mode,
+          stagnationSignals: signals,
+        },
+        {
+          ...(this.callGeminiFn ? { callGeminiFn: this.callGeminiFn } : {}),
+          ...(this.callGroqFn ? { callGroqFn: this.callGroqFn } : {}),
+        }
+      );
+    } else {
+      const anyConfigured = Boolean(
+        aiHealth?.gemini?.configured || aiHealth?.groq?.configured
+      );
+      discovery = {
+        searchQueries: [],
+        candidates: [],
+        candidateQuestions: [],
+        provider: "local:kb-engine",
+        fallbackUsed: true,
+        rateLimited: anyConfigured,
+        providerErrors: anyConfigured
+          ? ["All AI providers in temporary cooldown; using deterministic & Wikimedia fallback"]
+          : [],
+        latencyMs: 0,
+      };
+    }
+
+    const prevQueriedSet = new Set(
+      (queriedFallbackQueries || []).map((q) => String(q).toLowerCase())
+    );
+    const unseenFallbackQueries = (semanticState.fallbackSearchQueries || []).filter(
+      (q) => q && !prevQueriedSet.has(String(q).toLowerCase())
+    );
+
+    const queries = [
+      ...(discovery.searchQueries || []),
+      ...(discovery.candidates || []).map((c) => c.label),
+      ...unseenFallbackQueries,
+    ]
+      .filter(Boolean)
+      .slice(0, 5);
+
+    for (const q of unseenFallbackQueries) {
+      prevQueriedSet.add(String(q).toLowerCase());
+    }
+
+    const externalMatches = await this.externalRetriever.searchAndRetrieve({
+      queries,
+      category: game.category,
+      knowledgeBase: this.knowledgeBase,
+      knownAttributes: expandedKnown,
+      limit: 8,
+    });
+
+    const incomingEntities = [];
+    for (const ext of externalMatches) {
+      if (
+        !game.candidates.isExcluded(ext) &&
+        validateEntityForCategory(ext, game.category).valid &&
+        isCompatibleWithEvidence(ext, expandedKnown)
+      ) {
+        incomingEntities.push(ext);
+      }
+    }
+    for (const prop of discovery.candidates || []) {
+      const built = this._buildCandidateFromProposal(
+        prop,
+        game.category,
+        externalMatches,
+        game.candidates
+      );
+      if (
+        !game.candidates.isExcluded(built) &&
+        validateEntityForCategory(built, game.category).valid &&
+        isCompatibleWithEvidence(built, expandedKnown)
+      ) {
+        incomingEntities.push(built);
+      }
+    }
+
+    let cleanIncoming = deduplicateCandidates(incomingEntities);
+    let addedCount = 0;
+    if (cleanIncoming.length > 0 && typeof this.externalRetriever.enrichSparseCandidates === "function") {
+      const enriched = await this.externalRetriever
+        .enrichSparseCandidates(cleanIncoming, {
+          category: game.category,
+          knowledgeBase: this.knowledgeBase,
+          maxToEnrich: 2,
+        })
+        .catch(() => []);
+      if (enriched.length > 0) {
+        cleanIncoming = deduplicateCandidates([...cleanIncoming, ...enriched]).filter((ent) =>
+          isCompatibleWithEvidence(ent, expandedKnown)
+        );
+      }
+    }
+    if (cleanIncoming.length > 0) {
+      for (const ent of cleanIncoming) {
+        updatedDiscovered.set(ent.id, ent);
+      }
+      addedCount = game.addExternalCandidates(cleanIncoming);
+    }
+
+    if (this.knowledgeSync?.enabled && (cleanIncoming.length > 0 || !discovery.cacheHit)) {
+      await this.knowledgeSync
+        .pushDiscoveredKnowledge({
+          entities: cleanIncoming,
+          includeDiscoveryCache: Boolean(discovery.provider && discovery.provider !== "local:kb-engine" && !discovery.cacheHit),
+          includeProviderCooldowns: Boolean(discovery.fallbackUsed),
+        })
+        .catch(() => {});
+    }
+
+    return {
+      discovery,
+      addedCount,
+      updatedQueriedFallback: [...prevQueriedSet].slice(-12),
+    };
+  }
+
+  _collectQuestionCandidates({
+    game,
+    answers,
+    semanticState,
+    conceptState,
+    modeInfo,
+    preRanking,
+    preDecision,
+    allDynamicPool,
+    questionStatsMap,
+    allowZeroEntityConceptSweep = false,
+  }) {
+    const expandedKnown = semanticState.expandedKnown;
+    const candidatesScored = [];
+    const validDynamicScored = [];
+    const seenIntents = new Set();
+
+    const justRejected = game.turnsSinceLastGuess === 0 && game.rejectedHistory.length > 0;
+    for (let i = 0; i < allDynamicPool.length; i++) {
+      const lq = allDynamicPool[i];
+      if (!lq?.question) continue;
+      const attrHint =
+        normalizeAttributeKey(lq.attributeHint) || `dyn_${answers.length}_${i}`;
+      if (expandedKnown[attrHint] || isRedundant(attrHint, expandedKnown)) {
+        continue;
+      }
+
+      const dynEval = this._scoreDynamicQuestionOverActivePool({
+        game,
+        lq,
+        attrHint,
+        answers,
+        expandedKnown,
+        conceptState,
+        reasoningMode: modeInfo.mode,
+        justRejected,
+        questionStatsMap,
+      });
+
+      const gate = evaluateQuestionQualityGate({
+        question: lq.question,
+        attribute: attrHint,
+        category: game.category,
+        answers,
+        knownAttributes: expandedKnown,
+        conceptGain: dynEval.conceptGain,
+        entityGain: dynEval.igResult.informationGain,
+        autoSimplify: true,
+      });
+      if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
+      seenIntents.add(gate.canonicalIntent);
+
+      const entry = {
+        source: lq._fromBuffer ? "llm_buffered_v3" : "llm_hybrid_v3",
+        canonicalIntent: gate.canonicalIntent,
+        attribute: attrHint,
+        question: gate.question,
+        informationGain: dynEval.igResult.informationGain,
+        conceptGain: dynEval.conceptGain,
+        lookaheadGain: dynEval.igResult.informationGain,
+        score: dynEval.score * gate.simplicityScore,
+        topic: lq.topic || "trait",
+        cluster: dynEval.cluster,
+        tier: dynEval.tier,
+        entityAnswers: dynEval.entityMap,
+        _raw: lq,
+      };
+      validDynamicScored.push(entry);
+      candidatesScored.push(entry);
+    }
+
+    for (const kbItem of preRanking.slice(0, 12)) {
+      const conceptGain = evaluateConceptQuestionGain(
+        kbItem.attribute,
+        conceptState,
+        game.category
+      );
+      if (
+        !allowZeroEntityConceptSweep &&
+        kbItem.score <= 0 &&
+        conceptGain < 0.08
+      ) {
+        continue;
+      }
+      if (
+        !allowZeroEntityConceptSweep &&
+        (modeInfo.mode === "entity" || kbItem.informationGain < 0.015) &&
+        validDynamicScored.some((d) => d.informationGain >= 0.08)
+      ) {
+        continue;
+      }
+      const qDef = getQuestionDefinition(kbItem.attribute, game.category);
+      const gate = evaluateQuestionQualityGate({
+        question: qDef.question,
+        attribute: kbItem.attribute,
+        category: game.category,
+        answers,
+        knownAttributes: expandedKnown,
+        conceptGain,
+        entityGain: kbItem.informationGain,
+        requireMeaningfulGain: !allowZeroEntityConceptSweep && modeInfo.mode === "entity" && validDynamicScored.length > 0,
+        autoSimplify: true,
+      });
+      if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
+      seenIntents.add(gate.canonicalIntent);
+
+      candidatesScored.push({
+        source: "kb_v3_lookahead",
+        canonicalIntent: gate.canonicalIntent,
+        attribute: kbItem.attribute,
+        question: gate.question,
+        informationGain: kbItem.informationGain,
+        conceptGain,
+        lookaheadGain: kbItem.lookaheadGain ?? kbItem.informationGain,
+        score:
+          modeInfo.mode === "concept" && conceptGain > 0.12 && kbItem.informationGain < 0.05
+            ? Math.max(kbItem.score, conceptGain * 0.85)
+            : kbItem.score,
+        topic: qDef.topic,
+        cluster: kbItem.cluster,
+        tier: kbItem.tier,
+        entityAnswers: null,
+      });
+    }
+
+    // Concept-space fallback sweep across unresolved semantic dimensions when sparse/skewed DB lacks coverage
+    const hasStrongDynamicSplit = validDynamicScored.some((d) => d.informationGain >= 0.08);
+    if (
+      allowZeroEntityConceptSweep ||
+      candidatesScored.length === 0 ||
+      (modeInfo.mode === "concept" && !justRejected && !hasStrongDynamicSplit)
+    ) {
+      const { unresolved } = getUnresolvedSemanticDimensions(game.category, expandedKnown);
+      const pendingAttrs = new Set();
+      for (const dimInfo of unresolved) {
+        for (const p of dimInfo.pendingPredicates || []) pendingAttrs.add(p);
+      }
+      for (const attr of getGateValidatedStaticAttributes({
+        attributes: game.attributes,
+        knownAttributes: expandedKnown,
+        category: game.category,
+        answers,
+        getQuestionTextFn: (a, cat) => getQuestionDefinition(a, cat).question,
+      })) {
+        if (pendingAttrs.has(attr) || allowZeroEntityConceptSweep) {
+          pendingAttrs.add(attr);
+        }
+      }
+
+      for (const attr of pendingAttrs) {
+        const qDef = getQuestionDefinition(attr, game.category);
+        const conceptGain = evaluateConceptQuestionGain(attr, conceptState, game.category);
+        const gate = evaluateQuestionQualityGate({
+          question: qDef.question,
+          attribute: attr,
+          category: game.category,
+          answers,
+          knownAttributes: expandedKnown,
+          conceptGain,
+          entityGain: 0,
+          autoSimplify: true,
+        });
+        if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
+        seenIntents.add(gate.canonicalIntent);
+
+        const isUnresolvedDim = unresolved.some((u) => (u.pendingPredicates || []).includes(attr));
+        if (!allowZeroEntityConceptSweep && !isUnresolvedDim && conceptGain < 0.08) continue;
+
+        const fallbackScored = scoreQuestion({
+          candidatePool: game.candidates,
+          attribute: attr,
+          informationGain: Math.max(conceptGain, isUnresolvedDim ? 0.22 : 0.08),
+          lookaheadGain: Math.max(conceptGain, isUnresolvedDim ? 0.22 : 0.08),
+          conceptGain,
+          reasoningMode: "concept",
+          category: game.category,
+          recentAttributes: answers.slice(-3).map((a) => a.attribute).filter(Boolean),
+          askedAttributes: answers.map((a) => a.attribute).filter(Boolean),
+          knownAttributes: expandedKnown,
+          questionsAsked: answers.length,
+          unknownAnswerStats: game.candidates.getUnknownAnswerStats(),
+          clusterUsage: game.candidates.getClusterUsage(),
+          questionStats: questionStatsMap,
+        });
+
+        candidatesScored.push({
+          source: "concept_dimension_v4",
+          canonicalIntent: gate.canonicalIntent,
+          attribute: attr,
+          question: gate.question,
+          informationGain: Math.max(conceptGain * 0.5, 0.05),
+          conceptGain,
+          lookaheadGain: conceptGain,
+          score: Math.max(fallbackScored.score, conceptGain * 0.75 + (isUnresolvedDim ? 0.18 : 0.04)),
+          topic: qDef.topic,
+          cluster: fallbackScored.cluster,
+          tier: fallbackScored.tier,
+          fromConceptDimension: isUnresolvedDim,
+          entityAnswers: null,
+        });
+      }
+    }
+
+    if (
+      preDecision.selfCorrection?.clarificationQuestion &&
+      candidatesScored.length > 0 &&
+      preDecision.selfCorrection.signals.includes("all_top_candidates_contradicted")
+    ) {
+      const cq = preDecision.selfCorrection.clarificationQuestion;
+      const gate = evaluateQuestionQualityGate({
+        question: cq.question,
+        attribute: cq.attribute,
+        category: game.category,
+        answers,
+        knownAttributes: expandedKnown,
+        conceptGain: 0.25,
+        autoSimplify: true,
+      });
+      if (gate.valid && !seenIntents.has(gate.canonicalIntent)) {
+        candidatesScored.unshift({
+          source: "self_correction_clarifier",
+          canonicalIntent: gate.canonicalIntent,
+          attribute: cq.attribute,
+          question: gate.question,
+          informationGain: candidatesScored[0].informationGain,
+          conceptGain: 0.25,
+          lookaheadGain: candidatesScored[0].lookaheadGain,
+          score: candidatesScored[0].score * 1.15,
+          topic: cq.topic || "clarify",
+          cluster: "clarification",
+          tier: "broad",
+          entityAnswers: null,
+        });
+      }
+    }
+
+    candidatesScored.sort((a, b) => b.score - a.score);
+    return { candidatesScored, validDynamicScored };
   }
 
   async nextTurn(session) {
@@ -262,7 +727,7 @@ export class HybridEngine {
     );
 
     const answers = session.answers || [];
-    let activeProvider = "local:bayesian-v3";
+    let activeProvider = "local:bayesian-v4";
     let fallbackUsed = false;
     let aiLatMs = 0;
     let discoveryTriggered = false;
@@ -288,24 +753,66 @@ export class HybridEngine {
 
     let preDecision = game.getGuessDecision();
     let preRanking = game.getQuestionRanking();
-    const bestKbGain = preRanking[0]?.informationGain ?? 0;
-    const expandedKnown = propagateImplications(game.knownAttributes);
+    let semanticState = game.getSemanticState();
+    let conceptState = semanticState.conceptualHypotheses;
+    let bestKbGain = preRanking[0]?.informationGain ?? 0;
+    let expandedKnown = semanticState.expandedKnown;
+    let modeInfo = decideReasoningMode({
+      category: game.category,
+      knownAttributes: expandedKnown,
+      conceptState,
+      candidatePool: game.candidates,
+      preDecision,
+      bestEntityGain: bestKbGain,
+    });
+    let stagnationRecoveries = Number(session.engineState?.stagnationRecoveries || 0);
+    let queriedFallbackQueries = Array.isArray(session.engineState?.queriedFallbackQueries)
+      ? session.engineState.queriedFallbackQueries
+      : [];
 
-    // Inspect cached buffered LLM questions from earlier batch before calling LLM again (Rule 11)
+    // Filter cached buffered LLM questions through unified quality gate
     const rawBuffered = Array.isArray(session.engineState?.bufferedQuestions)
       ? session.engineState.bufferedQuestions
       : [];
     const usableBuffered = rawBuffered.filter((bq) => {
       if (!bq?.question) return false;
-      const simple = validateSimpleQuestion(bq.question, {
+      const gate = evaluateQuestionQualityGate({
+        question: bq.question,
+        attribute: bq.attributeHint,
         category: game.category,
+        answers,
+        knownAttributes: expandedKnown,
         autoSimplify: true,
       });
-      return (
-        simple.valid &&
-        !detectQuestionIssue(simple.simplified, answers, expandedKnown, game.category)
-      );
+      return gate.valid;
     });
+
+    const questionStatsMap =
+      this.knowledgeBase?.learning?.getQuestionStatsMap?.() || null;
+
+    // Evaluate deterministic + buffered options BEFORE paying for any AI request
+    const preCollect = this._collectQuestionCandidates({
+      game,
+      answers,
+      semanticState,
+      conceptState,
+      modeInfo,
+      preRanking,
+      preDecision,
+      allDynamicPool: [...usableBuffered],
+      questionStatsMap,
+      allowZeroEntityConceptSweep: false,
+    });
+    const topDeterministic = preCollect.candidatesScored[0] || null;
+    const hasStrongBufferedSplit = preCollect.validDynamicScored.some(
+      (d) => d.informationGain >= 0.1 || d.conceptGain >= 0.14
+    );
+    const hasStrongDeterministicSplit = Boolean(
+      topDeterministic &&
+        topDeterministic.informationGain >= 0.2 &&
+        preDecision.unknownProbability <= 0.18 &&
+        (modeInfo.credibleCount ?? 0) >= 2
+    );
 
     const lastDiscoveryTurn = Number(session.engineState?.lastDiscoveryTurn ?? -99);
     const turnsSinceDiscovery = answers.length - lastDiscoveryTurn;
@@ -316,20 +823,33 @@ export class HybridEngine {
       signals.includes("all_top_candidates_contradicted") ||
       signals.includes("stagnant_probability_distribution") ||
       signals.includes("unproductive_negative_questioning") ||
+      signals.includes("unresolved_concept_or_static_exhausted") ||
+      signals.includes("candidate_pool_medium_skew") ||
       game.candidates.size < 6;
 
-    // Smart discovery gating: avoid burning LLM calls every turn when local KB or buffered questions already narrow strongly!
+    const deterministicSufficientNow =
+      !justRejected &&
+      !preDecision.shouldStopUncertain &&
+      topDeterministic !== null &&
+      (hasStrongBufferedSplit ||
+        answers.length < 3 ||
+        (!poolStarved && hasStrongDeterministicSplit));
+
     const needsExternalDiscovery =
       !preDecision.shouldGuess &&
-      !preDecision.shouldStopUncertain &&
+      !deterministicSufficientNow &&
       typeof this.proposeFn === "function" &&
+      answers.length < game.maxQuestions &&
       (justRejected ||
-        (answers.length >= 2 &&
+        (preDecision.shouldStopUncertain && stagnationRecoveries < 3) ||
+        !topDeterministic ||
+        (answers.length >= 3 &&
           usableBuffered.length === 0 &&
+          turnsSinceDiscovery >= 3 &&
           (poolStarved ||
             preDecision.unknownProbability > 0.22 ||
-            bestKbGain < 0.14 ||
-            (answers.length >= 4 && turnsSinceDiscovery >= 3 && bestKbGain < 0.24))));
+            bestKbGain < 0.15 ||
+            (modeInfo.mode === "concept" && bestKbGain < 0.16))));
 
     let llmQuestions = [];
     let updatedLastDiscoveryTurn = lastDiscoveryTurn;
@@ -337,95 +857,48 @@ export class HybridEngine {
     if (needsExternalDiscovery) {
       discoveryTriggered = true;
       updatedLastDiscoveryTurn = answers.length;
-      const evidenceSummary = buildSessionEvidenceState({
-        category: game.category,
-        answers,
-        knownAttributes: game.knownAttributes,
-        rejectedHistory: game.rejectedHistory,
-      });
-
-      const discovery = await this.proposeFn(
-        {
-          category: game.category,
+      const { discovery, addedCount, updatedQueriedFallback } =
+        await this._executeDiscoveryCycle({
+          game,
           answers,
-          rejectedGuesses: evidenceSummary.rejectedLabels,
-          currentLeaders: game
-            .getTopCandidates(4)
-            .filter((c) => c.supportingClues >= 1)
-            .map((c) => ({
-              label: c.label,
-              probability: Number(c.probability.toFixed(3)),
-            })),
-          knownAttributes: expandedKnown,
-        },
-        {
-          ...(this.callGeminiFn ? { callGeminiFn: this.callGeminiFn } : {}),
-          ...(this.callGroqFn ? { callGroqFn: this.callGroqFn } : {}),
-        }
-      );
+          semanticState,
+          conceptState,
+          modeInfo,
+          signals,
+          updatedDiscovered,
+          stagnationPivot: preDecision.shouldStopUncertain,
+          queriedFallbackQueries,
+        });
 
+      queriedFallbackQueries = updatedQueriedFallback;
       activeProvider = discovery.provider || activeProvider;
       fallbackUsed = Boolean(discovery.fallbackUsed);
-      aiLatMs =
-        discovery.provider && discovery.provider !== "local:kb-engine"
-          ? Math.max(1, Number(discovery.latencyMs || 1))
-          : Number(discovery.latencyMs || 0);
+      const isLiveAiCall =
+        Boolean(discovery.provider) &&
+        discovery.provider !== "local:kb-engine" &&
+        !discovery.cacheHit &&
+        !String(discovery.provider).startsWith("cache:");
+      aiLatMs = isLiveAiCall ? Math.max(1, Number(discovery.latencyMs || 1)) : 0;
       providerErrors = discovery.providerErrors || discovery.errors || [];
+      discoveryAddedCount = addedCount;
+      llmQuestions = discovery.candidateQuestions || [];
 
-      // Evidence-driven external search queries (never passing eliminated/popular unrelated leader names!)
-      const queries = [
-        ...(discovery.searchQueries || []),
-        ...(discovery.candidates || []).map((c) => c.label),
-        ...(discovery.searchQueries?.length === 0 && discovery.candidates?.length === 0
-          ? evidenceSummary.fallbackSearchQueries
-          : []),
-      ].slice(0, 5);
-
-      const externalMatches = await this.externalRetriever.searchAndRetrieve({
-        queries,
-        category: game.category,
-        knowledgeBase: this.knowledgeBase,
-        knownAttributes: expandedKnown,
-        limit: 8,
-      });
-
-      const incomingEntities = [];
-      for (const ext of externalMatches) {
-        if (
-          !game.candidates.isExcluded(ext) &&
-          validateEntityForCategory(ext, game.category).valid &&
-          isCompatibleWithEvidence(ext, expandedKnown)
-        ) {
-          incomingEntities.push(ext);
-        }
-      }
-      for (const prop of discovery.candidates || []) {
-        const built = this._buildCandidateFromProposal(
-          prop,
-          game.category,
-          externalMatches,
-          game.candidates
-        );
-        if (
-          !game.candidates.isExcluded(built) &&
-          validateEntityForCategory(built, game.category).valid &&
-          isCompatibleWithEvidence(built, expandedKnown)
-        ) {
-          incomingEntities.push(built);
-        }
-      }
-
-      const cleanIncoming = deduplicateCandidates(incomingEntities);
-      if (cleanIncoming.length > 0) {
-        for (const ent of cleanIncoming) {
-          updatedDiscovered.set(ent.id, ent);
-        }
-        discoveryAddedCount = game.addExternalCandidates(cleanIncoming);
+      if (addedCount > 0) {
         preDecision = game.getGuessDecision();
         preRanking = game.getQuestionRanking();
+        semanticState = game.getSemanticState();
+        conceptState = semanticState.conceptualHypotheses;
+        expandedKnown = semanticState.expandedKnown;
+        bestKbGain = preRanking[0]?.informationGain ?? 0;
+        modeInfo = decideReasoningMode({
+          category: game.category,
+          knownAttributes: expandedKnown,
+          conceptState,
+          candidatePool: game.candidates,
+          preDecision,
+          bestEntityGain: bestKbGain,
+        });
       }
-
-      llmQuestions = discovery.candidateQuestions || [];
     }
 
     if (preDecision.shouldGuess && preDecision.candidate) {
@@ -440,6 +913,10 @@ export class HybridEngine {
         aiCallsUsed: session.aiCallsUsed + (aiLatMs > 0 ? 1 : 0),
         discoveryTriggered,
         discoveryAddedCount,
+        semanticState,
+        conceptState,
+        modeInfo,
+        stagnationRecoveries,
       });
       return {
         type: "guess",
@@ -457,6 +934,9 @@ export class HybridEngine {
         didCallAi: aiLatMs > 0,
         engineState: {
           lastDiscoveryTurn: updatedLastDiscoveryTurn,
+          stagnationRecoveries,
+          queriedFallbackQueries,
+          reasoningMode: modeInfo.mode,
           bufferedQuestions: usableBuffered.slice(0, 6),
           discoveredEntities: [...updatedDiscovered.values()].slice(-40),
           rejectedRecords: game.rejectedHistory.map((r) => ({
@@ -469,120 +949,152 @@ export class HybridEngine {
       };
     }
 
-    // Merge buffered + fresh LLM questions jointly with filtered positive-utility KB questions
-    const candidatesScored = [];
-    const seenIntents = new Set();
-    const questionStatsMap =
-      this.knowledgeBase?.learning?.getQuestionStatsMap?.() || null;
+    let { candidatesScored, validDynamicScored } = discoveryTriggered
+      ? this._collectQuestionCandidates({
+          game,
+          answers,
+          semanticState,
+          conceptState,
+          modeInfo,
+          preRanking,
+          preDecision,
+          allDynamicPool: [...llmQuestions, ...usableBuffered],
+          questionStatsMap,
+          allowZeroEntityConceptSweep: false,
+        })
+      : preCollect;
 
-    const allDynamicPool = [...llmQuestions, ...usableBuffered];
-    const validDynamicScored = [];
-
-    for (let i = 0; i < allDynamicPool.length; i++) {
-      const lq = allDynamicPool[i];
-      const simpleCheck = validateSimpleQuestion(lq.question, {
-        category: game.category,
-        autoSimplify: true,
-      });
-      const qText = simpleCheck.simplified;
-      if (
-        !simpleCheck.valid ||
-        detectQuestionIssue(qText, answers, expandedKnown, game.category)
-      ) {
-        continue;
-      }
-
-      const canonIntent =
-        lq.canonicalIntent || getCanonicalQuestionIntent(qText, lq.attributeHint);
-      if (seenIntents.has(canonIntent)) continue;
-      seenIntents.add(canonIntent);
-
-      const attrHint =
-        normalizeAttributeKey(lq.attributeHint) || `dyn_${answers.length}_${i}`;
-      if (expandedKnown[attrHint] || isRedundant(attrHint, expandedKnown)) {
-        continue;
-      }
-
-      const dynEval = this._scoreDynamicQuestionOverActivePool({
-        game,
-        lq,
-        attrHint,
-        answers,
-        expandedKnown,
-        questionStatsMap,
-      });
-
-      const entry = {
-        source: lq._fromBuffer ? "llm_buffered_v3" : "llm_hybrid_v3",
-        canonicalIntent: canonIntent,
-        attribute: attrHint,
-        question: qText,
-        informationGain: dynEval.igResult.informationGain,
-        lookaheadGain: dynEval.igResult.informationGain,
-        score: dynEval.score * simpleCheck.simplicityScore,
-        topic: lq.topic || "trait",
-        cluster: dynEval.cluster,
-        tier: dynEval.tier,
-        entityAnswers: lq.entityAnswers || {},
-        _raw: lq,
-      };
-      validDynamicScored.push(entry);
-      candidatesScored.push(entry);
-    }
-
-    for (const kbItem of preRanking.slice(0, 8)) {
-      // If a static KB question has near-zero gain & dynamic questions are available, skip noise (Rule 8)
-      if (kbItem.score <= 0 || (kbItem.informationGain < 0.015 && validDynamicScored.length > 0)) {
-        continue;
-      }
-      const qDef = getQuestionDefinition(kbItem.attribute, game.category);
-      if (detectQuestionIssue(qDef.question, answers, expandedKnown, game.category)) continue;
-      const canonIntent = getCanonicalQuestionIntent(qDef.question, kbItem.attribute);
-      if (seenIntents.has(canonIntent)) continue;
-      seenIntents.add(canonIntent);
-
-      candidatesScored.push({
-        source: "kb_v3_lookahead",
-        canonicalIntent: canonIntent,
-        attribute: kbItem.attribute,
-        question: qDef.question,
-        informationGain: kbItem.informationGain,
-        lookaheadGain: kbItem.lookaheadGain ?? kbItem.informationGain,
-        score: kbItem.score,
-        topic: qDef.topic,
-        cluster: kbItem.cluster,
-        tier: kbItem.tier,
-        entityAnswers: null,
-      });
-    }
-
+    // Bounded Stagnation Recovery before ever stopping early as uncertain
     if (
-      preDecision.selfCorrection?.clarificationQuestion &&
-      candidatesScored.length > 0 &&
-      preDecision.selfCorrection.signals.includes("all_top_candidates_contradicted")
+      answers.length < game.maxQuestions &&
+      (candidatesScored.length === 0 || preDecision.shouldStopUncertain)
     ) {
-      const cq = preDecision.selfCorrection.clarificationQuestion;
-      if (!detectQuestionIssue(cq.question, answers, expandedKnown, game.category)) {
-        candidatesScored.unshift({
-          source: "self_correction_clarifier",
-          canonicalIntent: getCanonicalQuestionIntent(cq.question, cq.attribute),
-          attribute: cq.attribute,
-          question: cq.question,
-          informationGain: candidatesScored[0].informationGain,
-          lookaheadGain: candidatesScored[0].lookaheadGain,
-          score: candidatesScored[0].score * 1.15,
-          topic: cq.topic || "clarify",
-          cluster: "clarification",
-          tier: "broad",
-          entityAnswers: null,
-        });
+      if (!discoveryTriggered && stagnationRecoveries < 3 && typeof this.proposeFn === "function") {
+        discoveryTriggered = true;
+        updatedLastDiscoveryTurn = answers.length;
+        const { discovery, addedCount, updatedQueriedFallback } =
+          await this._executeDiscoveryCycle({
+            game,
+            answers,
+            semanticState,
+            conceptState,
+            modeInfo: { ...modeInfo, mode: "concept" },
+            signals: [...signals, "stagnation_recovery_pivot"],
+            updatedDiscovered,
+            stagnationPivot: true,
+            queriedFallbackQueries,
+          });
+        queriedFallbackQueries = updatedQueriedFallback;
+        activeProvider = discovery.provider || activeProvider;
+        fallbackUsed = fallbackUsed || Boolean(discovery.fallbackUsed);
+        const isLiveAiCall =
+          Boolean(discovery.provider) &&
+          discovery.provider !== "local:kb-engine" &&
+          !discovery.cacheHit &&
+          !String(discovery.provider).startsWith("cache:");
+        if (isLiveAiCall || !discovery.rateLimited) {
+          stagnationRecoveries += 1;
+        }
+        aiLatMs = Math.max(
+          aiLatMs,
+          isLiveAiCall ? Math.max(1, Number(discovery.latencyMs || 1)) : 0
+        );
+        providerErrors = [...providerErrors, ...(discovery.providerErrors || discovery.errors || [])];
+        discoveryAddedCount += addedCount;
+        llmQuestions = [...llmQuestions, ...(discovery.candidateQuestions || [])];
+        semanticState = game.getSemanticState();
+        conceptState = semanticState.conceptualHypotheses;
+        preRanking = game.getQuestionRanking();
+      } else if (candidatesScored.length === 0) {
+        stagnationRecoveries += 1;
       }
+
+      const recovered = this._collectQuestionCandidates({
+        game,
+        answers,
+        semanticState,
+        conceptState,
+        modeInfo: { ...modeInfo, mode: "concept" },
+        preRanking,
+        preDecision,
+        allDynamicPool: [...llmQuestions, ...usableBuffered],
+        questionStatsMap,
+        allowZeroEntityConceptSweep: true,
+      });
+      candidatesScored = recovered.candidatesScored;
+      validDynamicScored = recovered.validDynamicScored;
     }
 
-    candidatesScored.sort((a, b) => b.score - a.score);
-    const chosen = candidatesScored[0] || null;
+    let chosen = candidatesScored[0] || null;
+    const hardStopReached =
+      answers.length >= game.maxQuestions ||
+      preDecision.reason === "safety_limit_uncertain";
 
-    // Retain remaining unused dynamic questions for future turns without extra LLM calls
+    // When zero gate-validated questions remain before maxQuestions, re-evaluate guesser with questionsRemaining=0
+    // so well-supported unrejected leaders aren't abandoned without testing!
+    if (!chosen && !hardStopReached && game.candidates.size > 0) {
+      const exhaustedDecision = game.guesser.evaluate({
+        candidatePool: game.candidates,
+        questionsAsked: answers.length,
+        questionsRemaining: 0,
+        maxQuestions: game.maxQuestions,
+        turnsSinceLastGuess: game.turnsSinceLastGuess,
+        rejectedHistory: game.rejectedHistory,
+        answersAfterLastReject: game.answersAfterLastReject,
+        selfCorrection: preDecision.selfCorrection,
+        informationGain: 0,
+        lookaheadGain: 0,
+      });
+      if (exhaustedDecision.shouldGuess && exhaustedDecision.candidate) {
+        const entity = exhaustedDecision.candidate;
+        const diag = this._buildDiagnostics({
+          game,
+          decision: exhaustedDecision,
+          selectedQuestion: null,
+          provider: activeProvider,
+          providerErrors,
+          latencyMs: Date.now() - startMs,
+          aiCallsUsed: session.aiCallsUsed + (aiLatMs > 0 ? 1 : 0),
+          discoveryTriggered,
+          discoveryAddedCount,
+          semanticState,
+          conceptState,
+          modeInfo,
+          stagnationRecoveries,
+        });
+        return {
+          type: "guess",
+          guess: entity.label,
+          articleLabel: formatArticleLabel(entity.label, game.category),
+          summary: entity.metadata?.summary || "",
+          wikipediaTitle: entity.metadata?.wikipediaTitle || entity.label,
+          confidence: Number(exhaustedDecision.confidence.toFixed(3)),
+          rawConfidence: Number((exhaustedDecision.rawPosterior || exhaustedDecision.confidence).toFixed(3)),
+          independentSupportClusters: exhaustedDecision.independentSupportClusters || 0,
+          reaction: "eureka",
+          provider: activeProvider,
+          fallbackUsed,
+          latencyMs: Date.now() - startMs,
+          didCallAi: aiLatMs > 0,
+          engineState: {
+            lastDiscoveryTurn: updatedLastDiscoveryTurn,
+            stagnationRecoveries,
+            queriedFallbackQueries,
+            reasoningMode: modeInfo.mode,
+            bufferedQuestions: [],
+            discoveredEntities: [...updatedDiscovered.values()].slice(-40),
+            rejectedRecords: game.rejectedHistory.map((r) => ({
+              label: r.label,
+              atQuestion: r.atQuestion,
+              entity: r.entity,
+            })),
+          },
+          diagnostics: diag,
+        };
+      }
+      preDecision = exhaustedDecision;
+    }
+
     const nextBufferedQuestions = validDynamicScored
       .filter((entry) => !chosen || entry.canonicalIntent !== chosen.canonicalIntent)
       .slice(0, 6)
@@ -595,7 +1107,8 @@ export class HybridEngine {
         _fromBuffer: true,
       }));
 
-    if (!chosen || preDecision.shouldStopUncertain || answers.length >= game.maxQuestions) {
+    // Rate limits or mid-game uncertainty must never terminate prematurely while a valid quality-gated question remains!
+    if (!chosen || hardStopReached) {
       const diag = this._buildDiagnostics({
         game,
         decision: { ...preDecision, shouldStopUncertain: true },
@@ -606,6 +1119,10 @@ export class HybridEngine {
         aiCallsUsed: session.aiCallsUsed + (aiLatMs > 0 ? 1 : 0),
         discoveryTriggered,
         discoveryAddedCount,
+        semanticState,
+        conceptState,
+        modeInfo,
+        stagnationRecoveries,
       });
       return {
         type: "uncertain",
@@ -618,6 +1135,9 @@ export class HybridEngine {
         didCallAi: aiLatMs > 0,
         engineState: {
           lastDiscoveryTurn: updatedLastDiscoveryTurn,
+          stagnationRecoveries,
+          queriedFallbackQueries,
+          reasoningMode: modeInfo.mode,
           bufferedQuestions: nextBufferedQuestions,
           discoveredEntities: [...updatedDiscovered.values()].slice(-40),
           rejectedRecords: game.rejectedHistory.map((r) => ({
@@ -663,6 +1183,10 @@ export class HybridEngine {
       aiCallsUsed: session.aiCallsUsed + (aiLatMs > 0 ? 1 : 0),
       discoveryTriggered,
       discoveryAddedCount,
+      semanticState,
+      conceptState,
+      modeInfo,
+      stagnationRecoveries,
     });
 
     return {
@@ -678,6 +1202,9 @@ export class HybridEngine {
       engineState: {
         lastDiscoveryTurn: updatedLastDiscoveryTurn,
         lastQuestionInfoGain: Number((chosen.informationGain || 0).toFixed(4)),
+        stagnationRecoveries,
+        queriedFallbackQueries,
+        reasoningMode: modeInfo.mode,
         bufferedQuestions: nextBufferedQuestions,
         discoveredEntities: [...updatedDiscovered.values()].slice(-40),
         rejectedRecords: game.rejectedHistory.map((r) => ({
@@ -700,6 +1227,10 @@ export class HybridEngine {
     aiCallsUsed,
     discoveryTriggered = false,
     discoveryAddedCount = 0,
+    semanticState = null,
+    conceptState = null,
+    modeInfo = null,
+    stagnationRecoveries = 0,
   }) {
     const state = game.getState();
     const establishedClues = {};
@@ -712,8 +1243,17 @@ export class HybridEngine {
       }
     }
     return {
-      engineVersion: "3.0",
+      engineVersion: "4.0",
+      reasoningMode: modeInfo?.mode || "hybrid",
+      reasoningModeReason: modeInfo?.reason || null,
       leadingCandidates: state.candidates,
+      conceptHypotheses: (conceptState?.plausibleConcepts || []).slice(0, 4).map((c) => ({
+        id: c.id,
+        label: c.label,
+        probability: c.probability,
+      })),
+      unresolvedDimensions: semanticState?.unresolvedDimensions || [],
+      stagnationRecoveries,
       unknownEntityProbability: Number((state.unknownProbability || 0).toFixed(3)),
       entropy: Number((state.entropy || 0).toFixed(3)),
       establishedClues,
@@ -725,6 +1265,7 @@ export class HybridEngine {
         addedCount: discoveryAddedCount,
       },
       calibration: this.calibrator.getSummary(),
+      apiUsage: getApiUsageStats(),
       selectedQuestion: selectedQuestion
         ? {
             question: selectedQuestion.question,
@@ -734,6 +1275,7 @@ export class HybridEngine {
             cluster: selectedQuestion.cluster || null,
             tier: selectedQuestion.tier || null,
             expectedInformationGain: Number((selectedQuestion.informationGain || 0).toFixed(4)),
+            conceptGain: Number((selectedQuestion.conceptGain || 0).toFixed(4)),
             lookaheadGain: Number((selectedQuestion.lookaheadGain || selectedQuestion.informationGain || 0).toFixed(4)),
             score: Number((selectedQuestion.score || 0).toFixed(4)),
           }
@@ -839,6 +1381,21 @@ export class HybridEngine {
       } catch {
         // Non-fatal telemetry failure
       }
+    }
+
+    if (this.knowledgeSync?.enabled) {
+      await this.knowledgeSync
+        .pushCompletedRoundLearning({
+          sessionId: session.sessionId,
+          category: session.category,
+          targetName: cleanName,
+          targetEntityId: resolved?.id || null,
+          won,
+          questionsAsked: session.answers?.length || 0,
+          wrongGuesses: session.wrongGuesses || 0,
+          history,
+        })
+        .catch(() => {});
     }
 
     return result;

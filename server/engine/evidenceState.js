@@ -1,25 +1,23 @@
-import { normalizeAnswer } from "./probability.js";
+import { getUnresolvedSemanticDimensions, updateConceptHypotheses } from "./conceptPlanner.js";
+import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
 import { getQuestionDefinition, propagateImplications } from "./questionGraph.js";
 import { getCanonicalQuestionIntent } from "./questionLanguage.js";
 
 /**
- * Maintains a single structured representation of everything established
- * during a gameplay session, shared across discovery queries, retrieval validation,
- * question planning, self-correction, and LLM prompting.
+ * Maintains the authoritative V4 unified semantic evidence state for a gameplay session.
+ * Cleanly separates explicit user-provided answers, probabilistic clues, logical inferences,
+ * conceptual hypotheses, rejected guesses, explored branches, and grounded discovery cues.
  */
 export function buildSessionEvidenceState({
   category = "anything",
   answers = [],
   knownAttributes = {},
   rejectedHistory = [],
+  discoveryState = {},
 } = {}) {
+  const userFacts = {};
+  const probabilisticClues = {};
   const directKnown = { ...(knownAttributes || {}) };
-  for (const item of answers || []) {
-    if (item?.attribute && !directKnown[item.attribute]) {
-      directKnown[item.attribute] = normalizeAnswer(item.answer);
-    }
-  }
-  const expandedKnown = propagateImplications(directKnown);
 
   const confirmedYes = [];
   const probableYes = [];
@@ -27,12 +25,42 @@ export function buildSessionEvidenceState({
   const probableNo = [];
   const uncertain = [];
   const canonicalAsked = new Set();
+  const branchCounts = {};
+  const history = [];
 
-  for (const item of answers || []) {
+  for (let i = 0; i < (answers || []).length; i++) {
+    const item = answers[i];
     const q = item?.question || "";
-    const intent = getCanonicalQuestionIntent(q, item?.attribute || null);
+    const attr = item?.attribute || null;
+    const norm = normalizeAnswer(item?.answer);
+    const intent = getCanonicalQuestionIntent(q, attr);
     if (intent) canonicalAsked.add(intent);
-    if (item?.attribute) canonicalAsked.add(item.attribute);
+    if (attr) {
+      canonicalAsked.add(attr);
+      if (!directKnown[attr]) directKnown[attr] = norm;
+      if (norm === "YES" || norm === "NO") {
+        userFacts[attr] = { answer: norm, rawAnswer: item?.answer, question: q, turnIndex: i + 1 };
+      } else if (norm === "PROBABLY_YES" || norm === "PROBABLY_NO") {
+        probabilisticClues[attr] = {
+          answer: norm,
+          rawAnswer: item?.answer,
+          question: q,
+          turnIndex: i + 1,
+        };
+      }
+      const def = getQuestionDefinition(attr, category);
+      const group = resolveCorrelationGroup(attr, def.cluster);
+      branchCounts[group] = (branchCounts[group] || 0) + 1;
+    }
+
+    history.push({
+      turnIndex: i + 1,
+      attribute: attr,
+      canonicalPredicate: intent,
+      question: q,
+      answer: item?.answer,
+      normalizedAnswer: norm,
+    });
 
     const ans = item?.answer;
     if (ans === "Yes" || ans === "YES") confirmedYes.push(q);
@@ -42,10 +70,18 @@ export function buildSessionEvidenceState({
     else uncertain.push(q);
   }
 
+  const expandedKnown = propagateImplications(directKnown);
+  const inferredPredicates = {};
+  for (const [attr, state] of Object.entries(expandedKnown)) {
+    canonicalAsked.add(attr);
+    if (!directKnown[attr]) {
+      inferredPredicates[attr] = state;
+    }
+  }
+
   const positiveTraits = [];
   const negativeTraits = [];
   for (const [attr, state] of Object.entries(expandedKnown)) {
-    canonicalAsked.add(attr);
     if (state === "YES" || state === "PROBABLY_YES") {
       positiveTraits.push(attr);
     } else if (state === "NO" || state === "PROBABLY_NO") {
@@ -53,43 +89,86 @@ export function buildSessionEvidenceState({
     }
   }
 
-  // Construct grounded keyword search hints from positive facts ONLY (never leaking rejected/unrelated leaders)
-  const regionLabels = [];
-  if (expandedKnown.origin_denmark === "YES") regionLabels.push("Danish");
-  if (expandedKnown.origin_sweden === "YES") regionLabels.push("Swedish");
-  if (expandedKnown.origin_norway === "YES") regionLabels.push("Norwegian");
-  if (expandedKnown.origin_uk === "YES") regionLabels.push("British");
-  if (expandedKnown.origin_france === "YES") regionLabels.push("French");
-  if (expandedKnown.origin_germany === "YES") regionLabels.push("German");
-  if (expandedKnown.origin_india === "YES") regionLabels.push("Indian");
-  if (expandedKnown.origin_japan === "YES") regionLabels.push("Japanese");
-  if (expandedKnown.origin_korea === "YES") regionLabels.push("Korean");
-  if (expandedKnown.origin_us === "YES") regionLabels.push("American");
-  if (regionLabels.length === 0 && expandedKnown.origin_europe === "YES") {
-    regionLabels.push("European");
+  // Consecutive trailing negative streak detection
+  let negativeStreak = 0;
+  for (let i = answers.length - 1; i >= 0; i--) {
+    const n = normalizeAnswer(answers[i]?.answer);
+    if (n === "NO") negativeStreak++;
+    else break;
   }
 
-  const roleLabels = [];
-  if (expandedKnown.actor === "YES") roleLabels.push("actor");
-  if (expandedKnown.director === "YES") roleLabels.push("director");
-  if (expandedKnown.musician === "YES") roleLabels.push("musician");
-  if (expandedKnown.scientist === "YES") roleLabels.push("scientist");
-  if (expandedKnown.footballer === "YES") roleLabels.push("footballer");
-  if (expandedKnown.cricketer === "YES") roleLabels.push("cricketer");
-  if (expandedKnown.movie === "YES") roleLabels.push("film");
-  if (expandedKnown.tv_series === "YES") roleLabels.push("television series");
-  if (expandedKnown.mammal === "YES") roleLabels.push("mammal");
-  if (expandedKnown.bird === "YES") roleLabels.push("bird");
+  const conceptualHypotheses = updateConceptHypotheses(category, expandedKnown);
+  const { unresolved, resolved } = getUnresolvedSemanticDimensions(category, expandedKnown);
+
+  // Build grounded multi-facet external search hints strictly from positive facts (never dummy candidates)
+  const regionTerms = [];
+  if (expandedKnown.origin_us === "YES") regionTerms.push("American");
+  else if (expandedKnown.origin_uk === "YES") regionTerms.push("British");
+  else if (expandedKnown.origin_france === "YES") regionTerms.push("French");
+  else if (expandedKnown.origin_germany === "YES") regionTerms.push("German");
+  else if (expandedKnown.origin_india === "YES") regionTerms.push("Indian");
+  else if (expandedKnown.origin_japan === "YES") regionTerms.push("Japanese");
+  else if (expandedKnown.origin_korea === "YES") regionTerms.push("Korean");
+  else if (expandedKnown.origin_nordic === "YES") regionTerms.push("Nordic");
+  else if (expandedKnown.origin_oceania === "YES") regionTerms.push("Australian");
+  else if (expandedKnown.origin_africa === "YES") regionTerms.push("African");
+  else if (expandedKnown.origin_north_america === "YES") regionTerms.push("North American");
+  else if (expandedKnown.origin_europe === "YES") regionTerms.push("European");
+  else if (expandedKnown.origin_asia === "YES") regionTerms.push("Asian");
+
+  const facetTerms = [];
+  if (expandedKnown.fictional === "YES") facetTerms.push("fictional");
+  if (expandedKnown.human === "YES") facetTerms.push("real");
+  if (expandedKnown.live_action === "YES") facetTerms.push("live-action");
+  if (expandedKnown.animated === "YES") facetTerms.push("animated");
+  if (expandedKnown.tv_series === "YES") facetTerms.push("television series");
+  if (expandedKnown.movie === "YES") facetTerms.push("film");
+  if (expandedKnown.book_character === "YES") facetTerms.push("book");
+  if (expandedKnown.villain_antagonist === "YES") facetTerms.push("villain antagonist");
+  if (expandedKnown.criminal_role === "YES") facetTerms.push("criminal");
+  if (expandedKnown.actor === "YES") facetTerms.push("actor");
+  if (expandedKnown.director === "YES") facetTerms.push("director");
+  if (expandedKnown.musician === "YES") facetTerms.push("musician");
+  if (expandedKnown.scientist === "YES") facetTerms.push("scientist");
+  if (expandedKnown.footballer === "YES") facetTerms.push("footballer");
+  if (expandedKnown.cricketer === "YES") facetTerms.push("cricketer");
+  if (expandedKnown.mammal === "YES") facetTerms.push("mammal");
+  if (expandedKnown.aquatic === "YES") facetTerms.push("aquatic");
+  if (expandedKnown.herbivore === "YES") facetTerms.push("herbivorous");
+  if (expandedKnown.carnivore === "YES" || expandedKnown.carnivore === "PROBABLY_YES") facetTerms.push("carnivorous");
+  if (expandedKnown.bird === "YES") facetTerms.push("bird");
+  if (expandedKnown.measuring_tool === "YES") facetTerms.push("measuring tool");
+  if (expandedKnown.construction_tool === "YES") facetTerms.push("construction surveying tool");
+  if (expandedKnown.handheld === "YES") facetTerms.push("handheld");
+  if (expandedKnown.metallic === "YES") facetTerms.push("metal");
+  if (expandedKnown.ancient_pre1900 === "YES") facetTerms.push("traditional antique");
+  if (expandedKnown.musical_instrument === "YES") facetTerms.push("musical instrument");
+  if (expandedKnown.outdoor_gear === "YES") facetTerms.push("outdoor gear apparel");
+  if (expandedKnown.watch_jewelry === "YES") facetTerms.push("watchmaker");
+  if (expandedKnown.tech_brand === "YES") facetTerms.push("technology company");
+  if (expandedKnown.baked_bread_pastry === "YES") facetTerms.push("baked pastry");
+  if (expandedKnown.sweet === "YES") facetTerms.push("sweet dessert");
+  if (expandedKnown.savory === "YES") facetTerms.push("savory dish");
+  if (expandedKnown.island_place === "YES") facetTerms.push("island");
+  if (expandedKnown.cold_climate === "YES") facetTerms.push("cold");
+  if (expandedKnown.scientific_phenomenon === "YES") facetTerms.push("scientific phenomenon");
+  if (expandedKnown.psychological_effect === "YES") facetTerms.push("psychological phenomenon");
 
   const fallbackSearchQueries = [];
-  if (regionLabels.length > 0 && roleLabels.length > 0) {
-    fallbackSearchQueries.push(`${regionLabels[0]} ${roleLabels[0]}`);
-  } else if (roleLabels.length > 0) {
-    fallbackSearchQueries.push(`${roleLabels[0]} ${category !== "anything" ? category : ""}`.trim());
+  const combinedTerms = [...regionTerms.slice(0, 1), ...facetTerms.slice(0, 3)];
+  if (combinedTerms.length >= 2) {
+    fallbackSearchQueries.push(`${combinedTerms.join(" ")} ${category !== "anything" ? category : ""}`.trim().toLowerCase());
+  } else if (facetTerms.length > 0) {
+    fallbackSearchQueries.push(`${facetTerms.slice(0, 2).join(" ")} ${category !== "anything" ? category : ""}`.trim().toLowerCase());
   }
 
   return {
     category,
+    history,
+    userFacts,
+    probabilisticClues,
+    inferredPredicates,
+    effectivePredicates: expandedKnown,
     expandedKnown,
     confirmedYes,
     probableYes,
@@ -98,8 +177,20 @@ export function buildSessionEvidenceState({
     uncertain,
     positiveTraits,
     negativeTraits,
+    conceptualHypotheses,
+    unresolvedDimensions: unresolved.map((u) => u.dimension),
+    unresolvedDimensionDetails: unresolved,
+    resolvedDimensions: resolved,
+    exploredBranches: branchCounts,
+    negativeStreak,
     canonicalAsked: [...canonicalAsked],
-    rejectedLabels: (rejectedHistory || []).map((r) => (typeof r === "string" ? r : r.label)).filter(Boolean),
+    rejectedLabels: (rejectedHistory || [])
+      .map((r) => (typeof r === "string" ? r : r.label))
+      .filter(Boolean),
+    discoveryState: {
+      failedQueries: discoveryState.failedQueries || [],
+      stagnationRecoveries: Number(discoveryState.stagnationRecoveries || 0),
+    },
     fallbackSearchQueries,
   };
 }

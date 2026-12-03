@@ -209,12 +209,15 @@ export function classifyEvidenceMatch(entity, attribute, answer) {
 export function scoreEntityEvidence(
   entity,
   answers = [],
-  defaultReliability = DEFAULT_RELIABILITY
+  defaultReliability = DEFAULT_RELIABILITY,
+  impliedKnown = null
 ) {
   // Count informative answers per correlation cluster symmetrically so clue order never shifts posteriors
   const clusterCounts = new Map();
+  const askedAttrSet = new Set();
   for (const item of answers) {
     if (!item?.attribute) continue;
+    askedAttrSet.add(item.attribute);
     const ans = normalizeAnswer(item.answer);
     if (ans === "UNKNOWN") continue;
     const group = item.cluster || resolveCorrelationGroup(item.attribute);
@@ -278,13 +281,88 @@ export function scoreEntityEvidence(
     }
   }
 
-  // Smooth mild contradiction resilience when a richly supported entity hits 1 isolated noisy disagreement
-  if (strongSupportingClues >= 4 && strongContradictions === 1) {
-    evidenceLog += 0.45;
+  // Check deterministic contradictions from propagated implications (e.g., abstract_concept=YES vs tech_brand:true)
+  if (impliedKnown && typeof impliedKnown === "object") {
+    for (const [impAttr, impAns] of Object.entries(impliedKnown)) {
+      if (askedAttrSet.has(impAttr)) continue;
+      if (impAns !== "YES" && impAns !== "NO") continue;
+      const truth = getTruthValue(entity, impAttr);
+      if (typeof truth !== "boolean") continue;
+      const conflicts = (impAns === "NO" && truth === true) || (impAns === "YES" && truth === false);
+      if (conflicts) {
+        evidenceLog -= 2.25;
+        contradictingClues += 1;
+        strongContradictions += 1;
+      }
+    }
   }
 
-  // Prevent sparse/incomplete profiles (0 or minimal supporting clues once >=4 clues are known)
-  // from outranking genuinely supported candidates merely because missing traits incur 0 conflict penalty.
+  // Mutual geographic exclusion when entity has explicit single country/continent without multi_origin
+  const isMultiOriginEntity = getTruthValue(entity, "multi_origin") === true;
+  if (!isMultiOriginEntity) {
+    const continentKeys = [
+      "origin_north_america",
+      "origin_south_america",
+      "origin_europe",
+      "origin_asia",
+      "origin_africa",
+      "origin_oceania",
+    ];
+    const countryKeys = [
+      "origin_us",
+      "origin_canada",
+      "origin_uk",
+      "origin_france",
+      "origin_germany",
+      "origin_denmark",
+      "origin_sweden",
+      "origin_norway",
+      "portuguese",
+      "origin_india",
+      "origin_japan",
+      "origin_korea",
+      "origin_china",
+      "origin_sri_lanka",
+      "origin_singapore",
+      "argentine",
+    ];
+    const confirmedYesMap = {};
+    for (const item of answers) {
+      if (item?.attribute && normalizeAnswer(item.answer) === "YES") {
+        confirmedYesMap[item.attribute] = true;
+      }
+    }
+    if (impliedKnown && typeof impliedKnown === "object") {
+      for (const [k, v] of Object.entries(impliedKnown)) {
+        if (v === "YES") confirmedYesMap[k] = true;
+      }
+    }
+    if (!confirmedYesMap.multi_origin) {
+      const entityContinents = continentKeys.filter((c) => getTruthValue(entity, c) === true);
+      const entityCountries = countryKeys.filter((c) => getTruthValue(entity, c) === true);
+      for (const c of continentKeys) {
+        if (confirmedYesMap[c] && getTruthValue(entity, c) === "unknown" && entityContinents.length === 1 && !entityContinents.includes(c)) {
+          evidenceLog -= 2.25;
+          contradictingClues += 1;
+          strongContradictions += 1;
+        }
+      }
+      for (const c of countryKeys) {
+        if (confirmedYesMap[c] && getTruthValue(entity, c) === "unknown" && entityCountries.length === 1 && !entityCountries.includes(c)) {
+          evidenceLog -= 2.25;
+          contradictingClues += 1;
+          strongContradictions += 1;
+        }
+      }
+    }
+  }
+
+  // Keep uncontradicted candidates cleanly ahead of strongly contradicted legacy entries
+  if (strongContradictions >= 1 && entity?.metadata?.trustLevel !== "provisional") {
+    evidenceLog -= 1.35 * strongContradictions;
+  }
+
+  // Prevent zero-clue profiles from floating above genuinely matched candidates once >=2 informative clues arrive
   const informativeCount = answers.filter((a) => normalizeAnswer(a?.answer) !== "UNKNOWN").length;
   let completenessAdjustment = 0;
   if (informativeCount >= 4) {
@@ -293,6 +371,8 @@ export function scoreEntityEvidence(
     } else if (supportingClues <= 1 && unknownClues >= Math.max(3, informativeCount - 2)) {
       completenessAdjustment = -0.7;
     }
+  } else if (informativeCount >= 2 && supportingClues === 0) {
+    completenessAdjustment = -0.95;
   }
 
   return {

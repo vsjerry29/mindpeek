@@ -9,21 +9,21 @@ import { TRUST_LEVELS } from "./schema.js";
 const COUNTRY_QID_MAP = {
   Q668: { origin_india: true, origin_asia: true },
   Q30: { origin_us: true, origin_north_america: true },
-  Q16: { origin_north_america: true },
+  Q16: { origin_canada: true, origin_north_america: true },
   Q145: { origin_uk: true, origin_europe: true },
   Q142: { origin_france: true, origin_europe: true },
   Q183: { origin_germany: true, origin_europe: true },
-  Q38: { origin_italy: true, origin_europe: true },
-  Q29: { origin_spain: true, origin_europe: true },
+  Q38: { origin_europe: true },
+  Q29: { origin_europe: true },
   Q45: { origin_europe: true, portuguese: true },
-  Q35: { origin_denmark: true, origin_europe: true },
-  Q34: { origin_sweden: true, origin_europe: true },
-  Q20: { origin_norway: true, origin_europe: true },
-  Q215: { origin_slovenia: true, origin_europe: true },
-  Q222: { origin_albania: true, origin_europe: true },
-  Q39: { origin_switzerland: true, origin_europe: true },
-  Q55: { origin_netherlands: true, origin_europe: true },
-  Q230: { origin_georgia: true, origin_europe: true },
+  Q35: { origin_denmark: true, origin_nordic: true, origin_europe: true },
+  Q34: { origin_sweden: true, origin_nordic: true, origin_europe: true },
+  Q20: { origin_norway: true, origin_nordic: true, origin_europe: true },
+  Q215: { origin_europe: true },
+  Q222: { origin_europe: true },
+  Q39: { origin_europe: true },
+  Q55: { origin_europe: true },
+  Q230: { origin_europe: true },
   Q17: { origin_japan: true, origin_east_asia: true, origin_asia: true },
   Q884: { origin_korea: true, origin_east_asia: true, origin_asia: true },
   Q148: { origin_east_asia: true, origin_asia: true },
@@ -32,7 +32,8 @@ const COUNTRY_QID_MAP = {
   Q155: { origin_south_america: true },
   Q414: { origin_south_america: true, argentine: true },
   Q1019: { origin_africa: true },
-  Q664: { origin_new_zealand: true },
+  Q664: { origin_oceania: true },
+  Q408: { origin_oceania: true },
 };
 
 // Strictly decoupled from origin countries or excluding other languages
@@ -53,10 +54,11 @@ const FILMING_QID_MAP = {
 };
 
 const INSTANCE_QID_MAP = {
-  Q5: { type: "human", attrs: { human: true, fictional: false } },
+  Q5: { type: "human", attrs: { human: true, human_species: true, fictional: false } },
   Q95074: { type: "fictional_character", attrs: { fictional: true, human: false } },
-  Q15632617: { type: "fictional_character", attrs: { fictional: true, human: false } },
-  Q15773317: { type: "fictional_character", attrs: { fictional: true, human: false } },
+  Q15632617: { type: "fictional_character", attrs: { fictional: true, human: false, human_species: true } },
+  Q15773317: { type: "fictional_character", attrs: { fictional: true, human: false, tv_series: true } },
+  Q15773347: { type: "fictional_character", attrs: { fictional: true, human: false, movie: true } },
   Q11424: { type: "work", category: "movies", attrs: { movie: true } },
   Q5398426: { type: "work", category: "movies", attrs: { tv_series: true } },
   Q16521: { type: "animal", category: "animals", attrs: { animal: true } },
@@ -138,6 +140,31 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
     attrs.origin_spain = true;
     attrs.origin_europe = true;
   }
+  if (/\b(italian|italy|rome|milan)\b/.test(lower)) {
+    attrs.origin_europe = true;
+  }
+  if (/\b(swiss|switzerland|iceland|finnish|finland)\b/.test(lower)) {
+    attrs.origin_europe = true;
+  }
+  if (/\b(iceland|nordic|scandinavia)\b/.test(lower)) {
+    attrs.origin_nordic = true;
+    attrs.origin_europe = true;
+  }
+  if (/\b(congo|kenya|tanzania|madagascar|ethiopia|nigeria|egypt|africa|african)\b/.test(lower)) {
+    attrs.origin_africa = true;
+  }
+  if (/\b(korean|south korea|seoul)\b/.test(lower)) {
+    attrs.origin_korea = true;
+    attrs.origin_east_asia = true;
+    attrs.origin_asia = true;
+  }
+  if (/\b(canada|canadian)\b/.test(lower)) {
+    attrs.origin_canada = true;
+    attrs.origin_north_america = true;
+  }
+  if (/\b(australia|australian|new zealand)\b/.test(lower)) {
+    attrs.origin_oceania = true;
+  }
   if (/\b(european|europe)\b/.test(lower)) {
     attrs.origin_europe = true;
   }
@@ -147,13 +174,14 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
     attrs.origin_asia = true;
   }
 
-  if (categoryHint === "movies" || /\bfilm\b|\bmovie\b|\bseries\b/.test(lower)) {
-    if (/\b(television series|tv series|web series|streaming series)\b/.test(lower)) {
+  if (categoryHint === "movies" || /\bfilm\b|\bmovie\b|\bseries\b|\btelevised\b|\bseason\b/.test(lower)) {
+    if (/\b(television series|tv series|web series|streaming series|tv show|television drama)\b/.test(lower)) {
       attrs.tv_series = true;
     } else if (/\bfilm\b|\bmovie\b/.test(lower)) {
       attrs.movie = true;
     }
-    if (/\banimated\b|\banimation\b/.test(lower)) attrs.animated = true;
+    if (/\b(animated|animation|cartoon|anime)\b/.test(lower)) attrs.animated = true;
+    if (/\b(live-action|live action|portrayed by|played by)\b/.test(lower)) attrs.live_action = true;
     if (/\bcrime\b|\bgangster\b/.test(lower)) attrs.genre_crime_gangster = true;
     if (/\b(sci-fi|science fiction|fantasy)\b/.test(lower)) attrs.genre_scifi_fantasy = true;
     if (/\b(action|thriller)\b/.test(lower)) attrs.genre_action_thriller = true;
@@ -162,49 +190,170 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
     if (/\bhorror\b/.test(lower)) attrs.genre_horror = true;
   }
 
-  if (/\b(actor|actress)\b/.test(lower)) {
-    attrs.actor = true;
-    attrs.human = true;
-    attrs.fictional = false;
-  }
-  if (/\b(director|filmmaker)\b/.test(lower)) {
-    attrs.director = true;
-    attrs.human = true;
-    attrs.fictional = false;
-  }
-  if (/\b(cricketer)\b/.test(lower)) {
-    attrs.cricketer = true;
-    attrs.athlete = true;
-    attrs.human = true;
-    attrs.fictional = false;
-  }
-  if (/\b(footballer|soccer player)\b/.test(lower)) {
-    attrs.footballer = true;
-    attrs.athlete = true;
-    attrs.human = true;
-    attrs.fictional = false;
-  }
-  if (/\b(musician|singer|composer)\b/.test(lower)) {
-    attrs.musician = true;
-    attrs.human = true;
-    attrs.fictional = false;
-  }
-  if (/\b(politician|chief minister|prime minister|president)\b/.test(lower)) {
-    attrs.politician = true;
-    attrs.human = true;
-    attrs.fictional = false;
-  }
-  if (/\b(scientist|physicist|chemist|mathematician)\b/.test(lower)) {
-    attrs.scientist = true;
-    attrs.human = true;
-    attrs.fictional = false;
+  const isExplicitlyFictional = /\b(fictional character|fictional|antagonist|protagonist|comic book|superhero|anime character|tv character)\b/.test(
+    lower
+  );
+
+  if (isExplicitlyFictional) {
+    attrs.fictional = true;
+    attrs.human = false;
+    if (!/\b(alien|robot|android|monster|sponge|animal|mouse|duck|dragon|Pokemon|creature)\b/i.test(lower)) {
+      attrs.human_species = true;
+    }
+    if (/\b(portrayed by|played by|live-action|live action)\b/.test(lower)) {
+      attrs.live_action = true;
+      attrs.animated = false;
+    } else if (/\b(animated|cartoon|anime|manga)\b/.test(lower)) {
+      attrs.animated = true;
+      attrs.live_action = false;
+    }
+    if (/\b(television series|tv series|tv show|season \d+)\b/.test(lower)) attrs.tv_series = true;
+    if (/\b(villain|antagonist|hitman|contract killer|assassin|murderer|criminal)\b/.test(lower)) {
+      attrs.villain_antagonist = true;
+    }
+    if (/\b(hitman|contract killer|assassin|criminal|crime boss|gangster|mobster|murderer)\b/.test(lower)) {
+      attrs.criminal_role = true;
+    }
+    if (/\bsuperhero\b/.test(lower)) attrs.superhero = true;
+    if (/\b(superpower|magical|wizard|magic)\b/.test(lower)) attrs.supernatural_powers = true;
+  } else {
+    if (/\b(actor|actress)\b/.test(lower)) {
+      attrs.actor = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
+    if (/\b(director|filmmaker)\b/.test(lower)) {
+      attrs.director = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
+    if (/\b(cricketer)\b/.test(lower)) {
+      attrs.cricketer = true;
+      attrs.athlete = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
+    if (/\b(footballer|soccer player)\b/.test(lower)) {
+      attrs.footballer = true;
+      attrs.athlete = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
+    if (/\b(musician|singer|composer)\b/.test(lower)) {
+      attrs.musician = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
+    if (/\b(politician|chief minister|prime minister|president)\b/.test(lower)) {
+      attrs.politician = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
+    if (/\b(scientist|physicist|chemist|mathematician)\b/.test(lower)) {
+      attrs.scientist = true;
+      attrs.human = true;
+      attrs.human_species = true;
+      attrs.fictional = false;
+    }
   }
 
   if (/\b(mammal|marsupial|carnivore|ungulate)\b/.test(lower)) attrs.animal = true;
-  if (/\bmammal\b|\bantelope\b/.test(lower)) attrs.mammal = true;
-  if (/\bbird\b|\bparrot\b/.test(lower)) {
+  if (/\b(mammal|antelope|ungulate)\b/.test(lower)) attrs.mammal = true;
+  if (/\b(herbivor|eats? plants|grazing)\b/.test(lower)) {
+    attrs.herbivore = true;
+    attrs.carnivore = false;
+  }
+  if (/\b(forest|jungle|savanna|wild|grassland|rainforest)\b/.test(lower) && /\b(mammal|animal|creature|bird|reptile|antelope|giraffe|rodent)\b/.test(lower)) {
+    attrs.wild_animal = true;
+  }
+  if (/\b(horn|horns|antler|antlers)\b/.test(lower)) attrs.has_horns_antlers = true;
+  if (/\b(snout|proboscis|bulbous nose)\b/.test(lower)) attrs.distinctive_nose_snout = true;
+  if (/\bbird\b|\bparrot\b|\bfalcon\b/.test(lower)) {
     attrs.bird = true;
     attrs.animal = true;
+  }
+  if (/\b(surveying|measure|vertical line|plummet|level|measuring)\b/.test(lower)) {
+    attrs.measuring_tool = true;
+  }
+  if (/\b(handheld|hand-held|hand held|pocket-sized)\b/.test(lower)) {
+    attrs.handheld = true;
+    attrs.portable = true;
+  }
+  if (/\b(instrument|tool|device|optical|measurement)\b/.test(lower) && categoryHint === "objects") {
+    attrs.physical_object = true;
+  }
+  if (/\b(dessert|cake|pastry|sweet)\b/.test(lower) && categoryHint === "food") {
+    attrs.sweet = true;
+    attrs.savory = false;
+  }
+  if (/\b(carpentry|masonry|construction|surveying)\b/.test(lower)) {
+    attrs.construction_tool = true;
+  }
+  if (/\b(brass|steel|iron|lead|copper|metal|metallic)\b/.test(lower)) {
+    attrs.metallic = true;
+  }
+  if (/\b(wood|wooden|timber|oak|bamboo)\b/.test(lower)) {
+    attrs.wooden = true;
+  }
+  if (/\b(blade|knife|razor|sharp|cutting|scissors|chisel|saw)\b/.test(lower)) {
+    attrs.sharp_blade = true;
+  }
+  if (/\b(lens|optical|magnifying|telescope|microscope|camera|binoculars)\b/.test(lower)) {
+    attrs.optical_lens = true;
+  }
+  if (/\b(timepiece|clock|watch|metronome|tempo|stopwatch|hourglass|chronometer)\b/.test(lower)) {
+    attrs.keeps_time = true;
+  }
+  if (/\b(egg-laying|monotreme|lays? eggs|oviparous)\b/.test(lower)) {
+    attrs.lays_eggs = true;
+  }
+  if (/\b(venomous|poisonous|venom|toxic)\b/.test(lower)) {
+    attrs.venomous_poisonous = true;
+  }
+  if (/\b(striped|stripes|spotted|spots)\b/.test(lower)) {
+    attrs.stripes_spots = true;
+  }
+  if (/\b(forest|jungle|rainforest|woodland)\b/.test(lower) && categoryHint === "animals") {
+    attrs.forest_jungle = true;
+  }
+  if (/\b(arboreal|climbs? trees|tree-dwelling)\b/.test(lower) && categoryHint === "animals") {
+    attrs.climbs_trees = true;
+  }
+  if (/\b(arctic|tundra|antarctic|polar|snowy)\b/.test(lower) && categoryHint === "animals") {
+    attrs.lives_cold_places = true;
+  }
+  if (/\b(temple|church|cathedral|mosque|shrine|monastery|abbey|holy site)\b/.test(lower)) {
+    attrs.religious_site = true;
+    attrs.landmark = true;
+  }
+  if (/\bcapital city\b|\bcapital of\b/.test(lower)) {
+    attrs.capital_city = true;
+    attrs.city = true;
+  }
+  if (/\b(coastal|coastline|seaside|harbor|harbour|island|peninsula|port city)\b/.test(lower)) {
+    attrs.coastal_sea = true;
+  }
+  if (/\b(spicy|chili|chilli|curry|peppery|hot sauce)\b/.test(lower) && categoryHint === "food") {
+    attrs.spicy = true;
+    attrs.savory = true;
+  }
+  if (/\b(rice|biryani|risotto|paella|bibimbap|sushi)\b/.test(lower) && categoryHint === "food") {
+    attrs.has_rice = true;
+  }
+  if (/\b(noodle|pasta|ramen|spaghetti|udon|pho|lasagna)\b/.test(lower) && categoryHint === "food") {
+    attrs.has_noodles_pasta = true;
+  }
+  if (/\b(video game|gaming|console)\b/.test(lower) && categoryHint === "brands") {
+    attrs.video_games_brand = true;
+  }
+  if (/\b(ancient|antiquity|medieval|19th century|18th century|17\d{2}|18\d{2}|12th century|bronze age)\b/.test(lower)) {
+    attrs.ancient_pre1900 = true;
   }
 
   const yearMatch = lower.match(/\b(19\d{2}|20[0-2]\d)\b/);
@@ -241,6 +390,7 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
   const occIds = getClaimEntityIds(claims, "P106");
   const genderIds = getClaimEntityIds(claims, "P21");
   const pubYear = getClaimYear(claims, "P577");
+  const inceptionYear = getClaimYear(claims, "P571");
   const deathYear = getClaimYear(claims, "P570");
   const birthYear = getClaimYear(claims, "P569");
 
@@ -319,6 +469,11 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
     attrs.released_after_2010 = pubYear >= 2010;
     attrs.released_after_2020 = pubYear >= 2020;
     attrs.released_before_1995 = pubYear < 1995;
+  }
+  if (inceptionYear !== null) {
+    if (inceptionYear < 1900) attrs.ancient_pre1900 = true;
+    if (inceptionYear < 1970) attrs.founded_before_1970 = true;
+    attrs.released_after_2010 = inceptionYear >= 2010;
   }
   if (attrs.human) {
     if (deathYear !== null) {
@@ -461,46 +616,92 @@ export class ExternalKnowledgeRetriever {
     this.cacheTtlMs = cacheTtlMs;
     this.maxCacheEntries = maxCacheEntries;
     this.queryCache = new Map();
+    this.summaryCache = new Map();
+    this.externalCooldownUntil = 0;
   }
 
-  async _fetchJson(url) {
-    if (typeof this.fetchFn !== "function") return null;
+  async _fetchJsonDetailed(url) {
+    if (typeof this.fetchFn !== "function") return { ok: false, data: null };
+    if (Date.now() < this.externalCooldownUntil) {
+      return { ok: false, rateLimited: true, data: null };
+    }
     try {
       const res = await this.fetchFn(url, {
-        headers: { "User-Agent": "MindPeek/3.0 (hybrid-bayesian-guessing-engine)" },
+        headers: { "User-Agent": "MindPeek/4.0 (open-world-guessing-engine)" },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-      if (!res?.ok) return null;
-      return await res.json();
+      if (!res?.ok) {
+        if (res?.status === 429 || res?.status === 503) {
+          this.externalCooldownUntil = Date.now() + 8_000;
+        }
+        return { ok: false, status: res?.status || 0, data: null };
+      }
+      const data = await res.json();
+      return { ok: true, data };
     } catch {
-      return null;
+      return { ok: false, data: null };
     }
   }
 
-  _setCache(key, entities) {
+  async _fetchJson(url) {
+    const res = await this._fetchJsonDetailed(url);
+    return res.ok ? res.data : null;
+  }
+
+  async _fetchWikipediaSummary(title) {
+    const cleanTitle = String(title || "").trim();
+    if (!cleanTitle) return { ok: true, data: null };
+    const slug = cleanTitle.replace(/\s+/g, "_");
+    const cached = this.summaryCache.get(slug.toLowerCase());
+    if (cached && Date.now() - cached.ts < this.cacheTtlMs) {
+      return { ok: true, data: cached.data };
+    }
+    const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+      slug
+    )}`;
+    const res = await this._fetchJsonDetailed(summaryUrl);
+    if (res.ok) {
+      if (this.summaryCache.size >= this.maxCacheEntries) {
+        const oldest = this.summaryCache.keys().next().value;
+        if (oldest) this.summaryCache.delete(oldest);
+      }
+      this.summaryCache.set(slug.toLowerCase(), { ts: Date.now(), data: res.data });
+    }
+    return res;
+  }
+
+  _setCache(key, entities, ttlOverride = null) {
     if (this.queryCache.size >= this.maxCacheEntries) {
       const oldestKey = this.queryCache.keys().next().value;
       if (oldestKey) this.queryCache.delete(oldestKey);
     }
-    this.queryCache.set(key, { ts: Date.now(), entities });
+    this.queryCache.set(key, {
+      ts: Date.now(),
+      ttlMs: ttlOverride ?? this.cacheTtlMs,
+      entities,
+    });
   }
 
-  async _fetchWikipediaFallback(query, category = "anything") {
+  async _fetchWikipediaFallback(query, category = "anything", { descriptiveConceptQuery = false } = {}) {
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       query
-    )}&format=json&srlimit=3`;
-    const searchRes = await this._fetchJson(searchUrl);
-    const hits = searchRes?.query?.search || [];
-    if (hits.length === 0) return [];
+    )}&format=json&srlimit=4`;
+    const searchResp = await this._fetchJsonDetailed(searchUrl);
+    if (!searchResp.ok) return { ok: false, entities: [] };
+    const hits = searchResp.data?.query?.search || [];
+    if (hits.length === 0) return { ok: true, entities: [] };
 
     const collected = [];
-    for (const hit of hits.slice(0, 2)) {
+    let hadFetchError = false;
+    for (const hit of hits.slice(0, descriptiveConceptQuery ? 4 : 2)) {
       const topTitle = hit?.title;
       if (!topTitle) continue;
-      const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
-        topTitle.replace(/\s+/g, "_")
-      )}`;
-      const sum = await this._fetchJson(summaryUrl);
+      const sumResp = await this._fetchWikipediaSummary(topTitle);
+      if (!sumResp.ok) {
+        hadFetchError = true;
+        continue;
+      }
+      const sum = sumResp.data;
       if (!sum || sum.type === "disambiguation") continue;
 
       const extractText = `${sum.description || ""} ${sum.extract || ""}`.trim();
@@ -511,7 +712,7 @@ export class ExternalKnowledgeRetriever {
       const built = {
         id: `wiki_${key}`,
         label,
-        aliases: query && normalizeKey(query) !== key ? [query] : [],
+        aliases: query && !descriptiveConceptQuery && normalizeKey(query) !== key ? [query] : [],
         category,
         types: [category],
         attributes: attrs,
@@ -532,27 +733,41 @@ export class ExternalKnowledgeRetriever {
         },
       };
 
-      if (
-        validateEntityForCategory(built, category).valid &&
-        isAcceptableSearchMatch(query, built)
-      ) {
+      const nameOk = descriptiveConceptQuery || isAcceptableSearchMatch(query, built);
+      if (validateEntityForCategory(built, category).valid && nameOk) {
         collected.push(built);
-        break;
+        if (!descriptiveConceptQuery || collected.length >= 3) break;
       }
     }
 
-    return collected;
+    return { ok: !hadFetchError || collected.length > 0, entities: collected };
+  }
+
+  _isDescriptiveConceptQuery(query) {
+    const clean = String(query || "").trim();
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length < 3) return false;
+    // Title-cased proper names (e.g., "Regional Crime Drama", "No Country for Old Men")
+    // must go through canonical KB + Wikidata entity lookup first.
+    if (clean !== clean.toLowerCase()) return false;
+    return /\b(fictional|television|series|character|characters|villain|antagonist|assassin|mammal|animals|objects|places|movies|brands|food|measuring|instrument|surveying|herbivorous|carnivorous|aquatic|australian|phenomenon|animated|horns|live-action|celebrity|handheld|pastry|dessert)\b/.test(
+      clean
+    );
   }
 
   async _retrieveSingleQuery(query, category, knowledgeBase) {
     const cacheKey = `${category}::${normalizeKey(query)}`;
     const cached = this.queryCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < this.cacheTtlMs) {
+    const activeTtl = cached?.ttlMs ?? this.cacheTtlMs;
+    if (cached && Date.now() - cached.ts < activeTtl) {
       return cached.entities;
     }
 
+    const descriptiveConceptQuery = this._isDescriptiveConceptQuery(query);
     const found = [];
-    if (knowledgeBase) {
+    let remoteSucceeded = true;
+
+    if (knowledgeBase && !descriptiveConceptQuery) {
       for (const hit of knowledgeBase.searchAlias(query, this.maxPerQuery, { category })) {
         if (validateEntityForCategory(hit, category).valid) {
           found.push(hit);
@@ -560,42 +775,101 @@ export class ExternalKnowledgeRetriever {
       }
     }
 
-    const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&limit=${this.maxPerQuery}&search=${encodeURIComponent(
-      query
-    )}`;
-    const searchJson = await this._fetchJson(searchUrl);
-    const ids = (searchJson?.search || []).map((item) => item.id).filter(Boolean);
+    // Avoid external Wikidata round-trip if local KB already holds a strong verified hit with attributes
+    const hasRichLocalHit = found.some(
+      (e) => Object.keys(e.attributes || {}).length >= 5 && e.metadata?.trustLevel !== TRUST_LEVELS.PROVISIONAL
+    );
 
-    if (ids.length > 0) {
-      const detailUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&languages=en&props=labels|aliases|descriptions|claims|sitelinks&ids=${encodeURIComponent(
-        ids.join("|")
+    if (!descriptiveConceptQuery && !hasRichLocalHit) {
+      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&limit=${this.maxPerQuery}&search=${encodeURIComponent(
+        query
       )}`;
-      const detailJson = await this._fetchJson(detailUrl);
-
-      for (const qid of ids) {
-        const rawEnt = detailJson?.entities?.[qid];
-        const mapped = mapWikidataRecordToEntity(rawEnt, category);
-        if (
-          mapped &&
-          validateEntityForCategory(mapped, category).valid &&
-          isAcceptableSearchMatch(query, mapped)
-        ) {
-          found.push(mapped);
+      const searchResp = await this._fetchJsonDetailed(searchUrl);
+      if (!searchResp.ok) {
+        remoteSucceeded = false;
+      } else {
+        const ids = (searchResp.data?.search || []).map((item) => item.id).filter(Boolean);
+        if (ids.length > 0) {
+          const detailUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&languages=en&props=labels|aliases|descriptions|claims|sitelinks&ids=${encodeURIComponent(
+            ids.join("|")
+          )}`;
+          const detailResp = await this._fetchJsonDetailed(detailUrl);
+          if (!detailResp.ok) {
+            remoteSucceeded = false;
+          } else {
+            for (const qid of ids) {
+              const rawEnt = detailResp.data?.entities?.[qid];
+              const mapped = mapWikidataRecordToEntity(rawEnt, category);
+              if (
+                mapped &&
+                validateEntityForCategory(mapped, category).valid &&
+                isAcceptableSearchMatch(query, mapped)
+              ) {
+                found.push(mapped);
+              }
+            }
+          }
         }
       }
     }
 
     if (found.length === 0) {
-      const wikiEntities = await this._fetchWikipediaFallback(query, category);
-      found.push(...wikiEntities);
+      const wikiRes = await this._fetchWikipediaFallback(query, category, {
+        descriptiveConceptQuery,
+      });
+      if (!wikiRes.ok) remoteSucceeded = false;
+      found.push(...wikiRes.entities);
     }
 
     const deduped = deduplicateCandidates(found);
     if (knowledgeBase && deduped.length > 0) {
       knowledgeBase.addMany(deduped);
     }
-    this._setCache(cacheKey, deduped);
+    // Never cache empty failures when remote API failed/rate-limited; shorter TTL for valid empty hits
+    if (deduped.length > 0) {
+      this._setCache(cacheKey, deduped, this.cacheTtlMs);
+    } else if (remoteSucceeded) {
+      this._setCache(cacheKey, [], 5 * 60 * 1000);
+    }
     return deduped;
+  }
+
+  /**
+   * Targeted missing-fact retrieval for plausible incomplete candidates lacking key traits.
+   */
+  async enrichSparseCandidates(candidates = [], { category = "anything", knowledgeBase = null, maxToEnrich = 2 } = {}) {
+    const sparse = (candidates || [])
+      .filter((ent) => {
+        if (!ent?.label) return false;
+        const bools = Object.values(ent.attributes || {}).filter((v) => typeof v === "boolean").length;
+        return bools < 4;
+      })
+      .slice(0, maxToEnrich);
+
+    if (sparse.length === 0) return [];
+    const enriched = [];
+    for (const ent of sparse) {
+      const title = ent.metadata?.wikipediaTitle || ent.label;
+      const sumResp = await this._fetchWikipediaSummary(title);
+      const sum = sumResp.data;
+      if (!sum || sum.type === "disambiguation") continue;
+      const extractText = `${sum.description || ""} ${sum.extract || ""}`.trim();
+      const inferred = extractTraitsFromTextDescription(extractText, category);
+      const merged = mergeEntityRecords(ent, {
+        ...ent,
+        attributes: { ...inferred, ...(ent.attributes || {}) },
+        metadata: {
+          ...ent.metadata,
+          summary: ent.metadata?.summary || String(sum.description || sum.extract || "").slice(0, 120),
+          wikipediaTitle: sum.title || title,
+        },
+      });
+      if (validateEntityForCategory(merged, category).valid) {
+        enriched.push(merged);
+        if (knowledgeBase) knowledgeBase.addMany([merged]);
+      }
+    }
+    return enriched;
   }
 
   async searchAndRetrieve({

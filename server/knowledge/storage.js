@@ -660,8 +660,12 @@ export class KnowledgeStorage {
       const netSupport = Math.abs(posVotes - negVotes);
       const distinctSessions = sessions.length;
 
-      // Require >= 2 independent sessions with clear net consensus before promoting
-      const canPromote = distinctSessions >= 2 && netSupport >= 2;
+      // Require >= 2 independent sessions with clear net consensus before marking claim corroborated
+      const canCorroborateClaim = distinctSessions >= 2 && netSupport >= 2;
+      const canModifyEntityAttribute =
+        Boolean(targetEntityId) &&
+        ((won && distinctSessions >= 2 && netSupport >= 2) ||
+          (distinctSessions >= 3 && netSupport >= 3));
       const consensusBool = posVotes > negVotes;
 
       this.upsertClaimStmt.run(
@@ -675,21 +679,29 @@ export class KnowledgeStorage {
         posVotes,
         negVotes,
         JSON.stringify(sessions.slice(-25)),
-        canPromote ? 1 : Number(existing?.promoted || 0),
+        canCorroborateClaim ? 1 : Number(existing?.promoted || 0),
         nowIso
       );
 
-      if (canPromote && targetEntityId) {
+      if (canModifyEntityAttribute) {
         const entity = this.getEntity(targetEntityId);
         if (entity && item.attribute) {
-          entity.attributes[item.attribute] = consensusBool;
-          entity.metadata = {
-            ...entity.metadata,
-            trustLevel:
-              entity.metadata?.trustLevel === "trusted" ? "trusted" : "verified_external",
-          };
-          this.saveEntity(entity);
-          promotedAttributes.push({ attribute: item.attribute, value: consensusBool });
+          const existingVal = entity.attributes?.[item.attribute];
+          const isCuratedTrust =
+            entity.metadata?.trustLevel === "trusted" ||
+            entity.metadata?.trustLevel === "verified_external";
+          // Never overwrite an established curated boolean attribute on weak/unverified crowd noise
+          if (typeof existingVal !== "boolean" || existingVal === consensusBool || (!isCuratedTrust && netSupport >= 4)) {
+            entity.attributes[item.attribute] = consensusBool;
+            // Preserve existing trust level; unverified player claims never self-upgrade to verified_external
+            entity.metadata = {
+              ...entity.metadata,
+              trustLevel: entity.metadata?.trustLevel || "provisional",
+              hasLearnedFacts: true,
+            };
+            this.saveEntity(entity);
+            promotedAttributes.push({ attribute: item.attribute, value: consensusBool });
+          }
         }
       }
     }
@@ -713,6 +725,72 @@ export class KnowledgeStorage {
       negativeVotes: Number(row.negative_votes),
       promoted: Boolean(row.promoted),
     }));
+  }
+
+  getProvisionalClaimRowsForEntity(targetName) {
+    const key = normalizeClaimKey(targetName);
+    if (!key) return [];
+    return this.getProvisionalClaimsStmt.all(key);
+  }
+
+  mergeProvisionalClaims(remoteRows = []) {
+    if (!Array.isArray(remoteRows) || remoteRows.length === 0) return 0;
+    let mergedCount = 0;
+    this.database.exec("BEGIN");
+    try {
+      for (const row of remoteRows) {
+        if (!row?.claim_key || !row?.entity_key || !row?.attribute) continue;
+        const existing = this.getClaimStmt.get(row.claim_key);
+        const remoteSessions = Array.isArray(row.sessions_json)
+          ? row.sessions_json
+          : JSON.parse(row.sessions_json || "[]");
+        const localSessions = existing ? JSON.parse(existing.sessions_json || "[]") : [];
+        const combinedSessions = [...new Set([...localSessions, ...remoteSessions])].slice(-25);
+
+        const posVotes = existing
+          ? Math.max(Number(existing.positive_votes || 0), Number(row.positive_votes || 0))
+          : Number(row.positive_votes || 0);
+        const negVotes = existing
+          ? Math.max(Number(existing.negative_votes || 0), Number(row.negative_votes || 0))
+          : Number(row.negative_votes || 0);
+        const netSupport = Math.abs(posVotes - negVotes);
+        const promoted =
+          Number(existing?.promoted || 0) ||
+          Number(row.promoted || 0) ||
+          (combinedSessions.length >= 2 && netSupport >= 2 ? 1 : 0);
+
+        this.upsertClaimStmt.run(
+          row.claim_key,
+          row.entity_key,
+          row.entity_label || existing?.entity_label || row.entity_key,
+          row.category || existing?.category || "anything",
+          row.attribute,
+          posVotes >= negVotes ? "true" : "false",
+          row.question_text || existing?.question_text || row.attribute,
+          posVotes,
+          negVotes,
+          JSON.stringify(combinedSessions),
+          promoted ? 1 : 0,
+          row.updated_at || existing?.updated_at || new Date().toISOString()
+        );
+        mergedCount++;
+      }
+      this.database.exec("COMMIT");
+      return mergedCount;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  getLearnedEntities(limit = 250) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 250, 1), 1000);
+    const rows = this.database
+      .prepare(
+        "SELECT * FROM entities WHERE id NOT LIKE 'seed_%' OR metadata LIKE '%\"hasLearnedFacts\":true%' ORDER BY updated_at DESC LIMIT ?"
+      )
+      .all(safeLimit);
+    return this._filterValidEntities(rows, { limit: safeLimit, includeInvalid: false });
   }
 
   deserializeEntity(row, { category = null, includeInvalid = false, query = null } = {}) {

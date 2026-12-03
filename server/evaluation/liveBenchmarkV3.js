@@ -524,9 +524,26 @@ export async function runSingleLiveGame({ baseUrl, target, player, onTurn = null
         category: target.category,
         autoSimplify: false,
       });
+      const pastHistory = askedTexts.map((q, idx) => ({
+        question: q,
+        attribute:
+          transcript.filter((t) => t.kind === "question")[idx]?.attribute || null,
+        answer:
+          transcript.filter((t) => t.kind === "question")[idx]?.answer || "Don't Know",
+      }));
+      const expandedAuditKnown = {};
+      for (const item of pastHistory) {
+        if (!item.attribute) continue;
+        if (item.answer === "Yes") expandedAuditKnown[item.attribute] = "YES";
+        else if (item.answer === "Probably") expandedAuditKnown[item.attribute] = "PROBABLY_YES";
+        else if (item.answer === "No") expandedAuditKnown[item.attribute] = "NO";
+        else if (item.answer === "Probably Not") expandedAuditKnown[item.attribute] = "PROBABLY_NO";
+      }
       const dupAudit = detectQuestionIssue(
         qText,
-        askedTexts.map((q, idx) => ({ question: q, answer: transcript.filter((t) => t.kind === "question")[idx]?.answer || "Don't Know" }))
+        pastHistory,
+        expandedAuditKnown,
+        target.category
       );
 
       if (!simpleAudit.valid || dupAudit) {

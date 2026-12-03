@@ -14,6 +14,12 @@ import { candidateEntropy } from "./entropy.js";
 import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
 import { SelfCorrectionMonitor } from "./selfCorrection.js";
 import { deduplicateCandidates } from "../knowledge/externalRetriever.js";
+import {
+  decideReasoningMode,
+  evaluateConceptQuestionGain,
+  updateConceptHypotheses,
+} from "./conceptPlanner.js";
+import { buildSessionEvidenceState } from "./evidenceState.js";
 
 export const DEFAULT_MAX_QUESTIONS = 80;
 
@@ -111,6 +117,7 @@ export class Game {
     this.expandedKnown = propagateImplications(this.knownAttributes);
     this.turnsSinceLastGuess += 1;
 
+    this.candidates.setImpliedKnown?.(this.expandedKnown, { recompute: false });
     this.candidates.applyEvidence(attribute, normalizedAnswer, learnedRel, { cluster });
 
     // Retrieve matching entities dynamically and replay complete evidence onto any new candidates
@@ -220,8 +227,23 @@ export class Game {
     );
   }
 
+  getConceptState() {
+    return updateConceptHypotheses(this.category, this.expandedKnown);
+  }
+
+  getSemanticState(discoveryState = {}) {
+    return buildSessionEvidenceState({
+      category: this.category,
+      answers: this.answers,
+      knownAttributes: this.knownAttributes,
+      rejectedHistory: this.rejectedHistory,
+      discoveryState,
+    });
+  }
+
   getSelfCorrectionState() {
     const entropy = candidateEntropy(this.candidates);
+    const conceptState = this.getConceptState();
     return this.selfCorrectionMonitor.analyze({
       category: this.category,
       candidatePool: this.candidates,
@@ -229,6 +251,7 @@ export class Game {
       rejectedHistory: this.rejectedHistory,
       knownAttributes: this.expandedKnown,
       entropy,
+      conceptState,
       availableAttributes: this.getAvailableAttributes(),
     });
   }
@@ -249,6 +272,21 @@ export class Game {
       lookaheadGainMap[res.attribute] = res.lookaheadGain ?? res.informationGain;
     }
 
+    const conceptState = this.getConceptState();
+    const conceptGainMap = {};
+    for (const attr of available) {
+      conceptGainMap[attr] = evaluateConceptQuestionGain(attr, conceptState, this.category);
+    }
+
+    const bestEntityGain = informationRanking[0]?.informationGain ?? 0;
+    const modeInfo = decideReasoningMode({
+      category: this.category,
+      knownAttributes: this.expandedKnown,
+      conceptState,
+      candidatePool: this.candidates,
+      bestEntityGain,
+    });
+
     const askedAttributes = this.answers.map((a) => a.attribute);
     const recentAttributes = this.answers.slice(-3).map((a) => a.attribute);
 
@@ -257,6 +295,8 @@ export class Game {
       questions: available,
       informationGainMap,
       lookaheadGainMap,
+      conceptGainMap,
+      reasoningMode: modeInfo.mode,
       category: this.category,
       recentAttributes,
       askedAttributes,
@@ -291,6 +331,8 @@ export class Game {
       question: getQuestionText(best.attribute, this.category),
       informationGain: best.informationGain,
       lookaheadGain: best.lookaheadGain,
+      conceptGain: best.conceptGain ?? 0,
+      reasoningMode: best.reasoningMode || "hybrid",
       score: best.score,
       coverage: best.coverage,
       balance: best.balance,

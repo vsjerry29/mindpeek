@@ -7,7 +7,7 @@ import {
 } from "./questionLanguage.js";
 
 const ATTRIBUTE_RULES = {
-  // Universal / Anything top-level dimensions
+  // Universal / Anything top-level dimensions (fictional never implies non-human species!)
   human: {
     question: "Is your character a real person?",
     topic: "identity",
@@ -17,6 +17,7 @@ const ATTRIBUTE_RULES = {
     categories: ["characters", "anything"],
     priority: 1.0,
     answerability: 0.99,
+    implies: ["human_species"],
     excludes: ["fictional", "animal", "physical_object", "abstract_concept"],
   },
   fictional: {
@@ -29,6 +30,21 @@ const ATTRIBUTE_RULES = {
     priority: 1.0,
     answerability: 0.99,
     excludes: ["human"],
+  },
+  human_species: {
+    question: "Is your character human?",
+    topic: "identity",
+    cluster: "species_kind",
+    tier: "broad",
+    difficulty: "simple",
+    categories: ["characters", "anything"],
+    priority: 0.98,
+    answerability: 0.97,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+    excludes: ["animal"],
   },
   animal: {
     question: "Is it an animal?",
@@ -53,15 +69,70 @@ const ATTRIBUTE_RULES = {
     excludes: ["human", "animal", "abstract_concept"],
   },
   abstract_concept: {
-    question: "Is it an idea or game?",
+    question: "Is it an idea, law, or game?",
     topic: "identity",
     cluster: "entity_kind",
     tier: "broad",
     difficulty: "simple",
     categories: ["anything"],
-    priority: 0.92,
-    answerability: 0.91,
-    excludes: ["human", "animal", "physical_object", "movie", "tv_series"],
+    priority: 0.97,
+    answerability: 0.94,
+    excludes: [
+      "human",
+      "fictional",
+      "animal",
+      "physical_object",
+      "movie",
+      "tv_series",
+      "live_action",
+      "animated",
+      "language_english",
+      "language_tamil",
+      "language_hindi",
+      "language_japanese",
+      "language_korean",
+      "released_after_2010",
+      "released_before_1995",
+      "released_after_2020",
+      "urban_realistic_setting",
+      "franchise_sequel",
+      "luxury_segment",
+      "island_place",
+      "cold_climate",
+      "fermented",
+      "spicy",
+      "outdoor_gear",
+      "watch_jewelry",
+      "measuring_tool",
+      "construction_tool",
+      "kitchen_item",
+      "larger_than_dog",
+      "larger_than_car",
+      "has_horns_antlers",
+      "nocturnal",
+      "contains_meat",
+      "contains_dairy",
+      "sweet",
+      "savory",
+      "beverage",
+      "cooked_hot",
+      "baked_bread_pastry",
+      "apparel_brand",
+      "tech_brand",
+      "food_brand",
+      "automotive_brand",
+      "landmark",
+      "sovereign_country",
+      "city",
+      "water_body",
+      "genre_crime_gangster",
+      "genre_scifi_fantasy",
+      "genre_action_thriller",
+      "genre_drama",
+      "genre_comedy",
+      "genre_horror",
+      "genre_romance",
+    ],
   },
 
   // Geography (separated cleanly from spoken language, setting, and filming location; co-productions allowed)
@@ -89,13 +160,27 @@ const ATTRIBUTE_RULES = {
       origin_north_america: ["YES", "PROBABLY_YES", undefined],
     },
   },
+  origin_canada: {
+    question: "Is it from Canada?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["movies", "characters", "places", "brands", "food", "anything"],
+    priority: 0.88,
+    answerability: 0.94,
+    implies: ["origin_north_america"],
+    requires: {
+      origin_north_america: ["YES", "PROBABLY_YES", undefined],
+    },
+  },
   origin_europe: {
     question: "Is it from Europe?",
     topic: "geography",
     cluster: "origin_continent",
     tier: "broad",
     difficulty: "simple",
-    categories: ["movies", "characters", "places", "brands", "food", "anything"],
+    categories: ["movies", "characters", "places", "brands", "food", "animals", "anything"],
     priority: 0.95,
     answerability: 0.93,
   },
@@ -126,6 +211,54 @@ const ATTRIBUTE_RULES = {
     requires: {
       origin_europe: ["YES", "PROBABLY_YES", undefined],
     },
+  },
+  origin_germany: {
+    question: "Is it from Germany?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["movies", "characters", "places", "brands", "food", "anything"],
+    priority: 0.88,
+    answerability: 0.94,
+    implies: ["origin_europe"],
+    requires: {
+      origin_europe: ["YES", "PROBABLY_YES", undefined],
+    },
+  },
+  origin_nordic: {
+    question: "Is it from a Nordic country?",
+    topic: "geography",
+    cluster: "origin_subregion",
+    tier: "sub_category",
+    difficulty: "moderate",
+    categories: ["movies", "characters", "places", "brands", "food", "anything"],
+    priority: 0.89,
+    answerability: 0.88,
+    implies: ["origin_europe"],
+    requires: {
+      origin_europe: ["YES", "PROBABLY_YES", undefined],
+    },
+  },
+  origin_oceania: {
+    question: "Is it from Australia or New Zealand?",
+    topic: "geography",
+    cluster: "origin_continent",
+    tier: "broad",
+    difficulty: "simple",
+    categories: ["animals", "places", "characters", "movies", "brands", "food", "anything"],
+    priority: 0.88,
+    answerability: 0.93,
+  },
+  multi_origin: {
+    question: "Is it linked to multiple countries?",
+    topic: "geography",
+    cluster: "origin_multi",
+    tier: "narrow",
+    difficulty: "moderate",
+    categories: ["movies", "characters", "brands", "food"],
+    priority: 0.65,
+    answerability: 0.84,
   },
   origin_asia: {
     question: "Is it from Asia?",
@@ -325,7 +458,7 @@ const ATTRIBUTE_RULES = {
     cluster: "spoken_language",
     tier: "narrow",
     difficulty: "simple",
-    categories: ["movies", "food", "brands"],
+    categories: ["movies", "anything"],
     priority: 0.9,
     answerability: 0.94,
   },
@@ -335,7 +468,7 @@ const ATTRIBUTE_RULES = {
     cluster: "spoken_language",
     tier: "narrow",
     difficulty: "simple",
-    categories: ["movies", "food", "brands"],
+    categories: ["movies", "anything"],
     priority: 0.9,
     answerability: 0.94,
   },
@@ -546,42 +679,178 @@ const ATTRIBUTE_RULES = {
     categories: ["characters"],
     priority: 0.9,
     answerability: 0.94,
-    requires: { fictional: ["YES", "PROBABLY_YES"] },
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+    implies: ["fictional"],
+  },
+  live_action: {
+    question: "Is your character from live-action?",
+    questionByCategory: {
+      characters: "Is it played by a real actor?",
+      movies: "Is it live-action?",
+    },
+    topic: "medium",
+    cluster: "visual_style",
+    tier: "broad",
+    difficulty: "simple",
+    categories: ["characters", "movies"],
+    priority: 0.96,
+    answerability: 0.97,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+      animated: ["NO", "PROBABLY_NO", undefined],
+    },
+    excludes: ["animated"],
+  },
+  video_game_character: {
+    question: "Is your character from a video game?",
+    topic: "medium",
+    cluster: "fiction_medium",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.9,
+    answerability: 0.97,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+    implies: ["fictional"],
+  },
+  book_character: {
+    question: "Is your character from a book?",
+    topic: "medium",
+    cluster: "fiction_medium",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.89,
+    answerability: 0.95,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+    implies: ["fictional"],
+  },
+  villain_antagonist: {
+    question: "Is your character a bad guy or villain?",
+    topic: "role",
+    cluster: "morality_role",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.94,
+    answerability: 0.96,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+    implies: ["fictional"],
+    excludes: ["hero_protagonist"],
+  },
+  hero_protagonist: {
+    question: "Is your character a good guy or hero?",
+    topic: "role",
+    cluster: "morality_role",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.91,
+    answerability: 0.95,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+    implies: ["fictional"],
+    excludes: ["villain_antagonist"],
+  },
+  criminal_role: {
+    question: "Does your character commit serious crimes?",
+    topic: "role",
+    cluster: "narrative_behavior",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.92,
+    answerability: 0.94,
+    requires: {
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
+  },
+  supernatural_powers: {
+    question: "Does your character have superpowers or magic?",
+    topic: "abilities",
+    cluster: "character_power",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.94,
+    answerability: 0.97,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+      fictional: ["YES", "PROBABLY_YES", undefined],
+    },
     implies: ["fictional"],
   },
 
-  // Movies & TV (multi-genre supported — zero exclusions between genres!)
+  // Movies & TV (also allows medium classification for fictional characters)
   tv_series: {
     question: "Is it a TV show?",
-    topic: "format",
+    questionByCategory: {
+      characters: "Is your character from a TV show?",
+      movies: "Is it a TV show?",
+      anything: "Is it a TV show?",
+    },
+    topic: "medium",
     cluster: "screen_format",
     tier: "broad",
     difficulty: "simple",
-    categories: ["movies", "anything"],
+    categories: ["movies", "characters", "anything"],
     priority: 0.96,
     answerability: 0.97,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+    },
     excludes: ["movie"],
   },
   movie: {
     question: "Is it a movie?",
-    topic: "format",
+    questionByCategory: {
+      characters: "Is your character mainly from movies?",
+      movies: "Is it a movie?",
+    },
+    topic: "medium",
     cluster: "screen_format",
     tier: "broad",
     difficulty: "simple",
-    categories: ["movies"],
+    categories: ["movies", "characters"],
     priority: 0.95,
     answerability: 0.98,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+    },
     excludes: ["tv_series"],
   },
   animated: {
     question: "Is it animated?",
-    topic: "format",
+    questionByCategory: {
+      characters: "Is your character from a cartoon or anime?",
+      movies: "Is it animated?",
+    },
+    topic: "medium",
     cluster: "visual_style",
-    tier: "sub_category",
+    tier: "broad",
     difficulty: "simple",
-    categories: ["movies"],
-    priority: 0.95,
+    categories: ["movies", "characters"],
+    priority: 0.97,
     answerability: 0.98,
+    requires: {
+      human: ["NO", "PROBABLY_NO", undefined],
+    },
+    excludes: ["live_action"],
   },
   released_after_2010: {
     question: "Did it come out after 2010?",
@@ -832,6 +1101,48 @@ const ATTRIBUTE_RULES = {
     priority: 0.9,
     answerability: 0.98,
   },
+  herbivore: {
+    question: "Does it mainly eat plants?",
+    topic: "diet",
+    cluster: "animal_diet",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.91,
+    answerability: 0.93,
+    excludes: ["carnivore"],
+  },
+  domestic_pet: {
+    question: "Do people keep it as a pet?",
+    topic: "habitat",
+    cluster: "animal_habitat",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.9,
+    answerability: 0.97,
+  },
+  has_horns_antlers: {
+    question: "Does it have horns or antlers?",
+    topic: "appearance",
+    cluster: "animal_anatomy",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.89,
+    answerability: 0.94,
+    requires: { bird: ["NO", undefined], fish: ["NO", undefined], invertebrate: ["NO", undefined] },
+  },
+  nocturnal: {
+    question: "Is it mostly active at night?",
+    topic: "behaviour",
+    cluster: "animal_behavior",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.87,
+    answerability: 0.9,
+  },
 
   // Objects
   electronic: {
@@ -915,6 +1226,50 @@ const ATTRIBUTE_RULES = {
     categories: ["objects"],
     priority: 0.88,
     answerability: 0.97,
+  },
+  measuring_tool: {
+    question: "Does it measure size, weight, or angle?",
+    topic: "purpose",
+    cluster: "object_use",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.9,
+    answerability: 0.94,
+  },
+  construction_tool: {
+    question: "Do builders or workers use it?",
+    topic: "environment",
+    cluster: "object_place",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.89,
+    answerability: 0.94,
+  },
+  kitchen_item: {
+    question: "Is it used in a kitchen?",
+    topic: "environment",
+    cluster: "object_place",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.91,
+    answerability: 0.96,
+  },
+  ancient_pre1900: {
+    question: "Did people use it before 1900?",
+    questionByCategory: {
+      places: "Was it known before 1900?",
+      objects: "Did people use it before 1900?",
+    },
+    topic: "era",
+    cluster: "historical_era",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects", "places"],
+    priority: 0.87,
+    answerability: 0.89,
   },
 
   // Places
@@ -1107,18 +1462,597 @@ const ATTRIBUTE_RULES = {
     priority: 0.84,
     answerability: 0.86,
   },
+  baked_bread_pastry: {
+    question: "Is it baked bread or pastry?",
+    topic: "format",
+    cluster: "food_format",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.91,
+    answerability: 0.96,
+  },
+  scientific_phenomenon: {
+    question: "Is it a scientific law or effect?",
+    topic: "identity",
+    cluster: "concept_domain",
+    tier: "broad",
+    difficulty: "simple",
+    categories: ["anything"],
+    priority: 0.93,
+    answerability: 0.93,
+    implies: ["abstract_concept"],
+  },
+  psychological_effect: {
+    question: "Is it how human minds work?",
+    topic: "identity",
+    cluster: "concept_domain",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["anything"],
+    priority: 0.88,
+    answerability: 0.88,
+    implies: ["abstract_concept"],
+  },
+  island_place: {
+    question: "Is it on an island?",
+    topic: "type",
+    cluster: "place_geography_type",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.9,
+    answerability: 0.95,
+  },
+  cold_climate: {
+    question: "Is it in a very cold place?",
+    topic: "environment",
+    cluster: "place_climate",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.89,
+    answerability: 0.94,
+  },
+  outdoor_gear: {
+    question: "Does it sell outdoor or travel gear?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.9,
+    answerability: 0.94,
+  },
+  watch_jewelry: {
+    question: "Is it known for watches?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.89,
+    answerability: 0.95,
+  },
+  // Richer simple deterministic traits across sparse categories
+  lays_eggs: {
+    question: "Does it lay eggs?",
+    topic: "taxonomy",
+    cluster: "animal_reproduction",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.91,
+    answerability: 0.94,
+    implies: ["animal"],
+  },
+  venomous_poisonous: {
+    question: "Is it poisonous or venomous?",
+    topic: "behaviour",
+    cluster: "animal_defense",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.85,
+    answerability: 0.9,
+  },
+  distinctive_nose_snout: {
+    question: "Does it have a long or special nose?",
+    topic: "appearance",
+    cluster: "animal_anatomy",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.86,
+    answerability: 0.92,
+  },
+  lives_in_groups: {
+    question: "Does it live in big groups?",
+    topic: "behaviour",
+    cluster: "animal_behavior",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.82,
+    answerability: 0.88,
+  },
+  stripes_spots: {
+    question: "Does it have stripes or spots?",
+    topic: "appearance",
+    cluster: "animal_anatomy",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.83,
+    answerability: 0.91,
+  },
+  has_tail: {
+    question: "Does it have a tail?",
+    topic: "appearance",
+    cluster: "animal_anatomy",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.85,
+    answerability: 0.96,
+  },
+  has_four_legs: {
+    question: "Does it walk on four legs?",
+    topic: "appearance",
+    cluster: "animal_locomotion",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.87,
+    answerability: 0.97,
+    requires: { bird: ["NO", undefined], fish: ["NO", undefined] },
+  },
+  farm_animal: {
+    question: "Do people raise it on farms?",
+    topic: "habitat",
+    cluster: "animal_habitat",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.86,
+    answerability: 0.96,
+  },
+  climbs_trees: {
+    question: "Can it climb trees?",
+    topic: "behaviour",
+    cluster: "animal_ability",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.84,
+    answerability: 0.93,
+    requires: { fish: ["NO", undefined] },
+  },
+  lives_cold_places: {
+    question: "Does it live in cold or snowy places?",
+    topic: "habitat",
+    cluster: "animal_climate",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.85,
+    answerability: 0.93,
+  },
+  forest_jungle: {
+    question: "Does it live in forests or jungles?",
+    topic: "habitat",
+    cluster: "animal_biome",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.86,
+    answerability: 0.93,
+  },
+  fast_runner_swimmer: {
+    question: "Is it famous for moving very fast?",
+    topic: "behaviour",
+    cluster: "animal_speed",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["animals"],
+    priority: 0.82,
+    answerability: 0.9,
+  },
+  wooden: {
+    question: "Is it often made of wood?",
+    topic: "material",
+    cluster: "object_material",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.85,
+    answerability: 0.92,
+    implies: ["physical_object"],
+  },
+  sharp_blade: {
+    question: "Does it have a sharp edge or point?",
+    topic: "appearance",
+    cluster: "object_shape",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.85,
+    answerability: 0.94,
+  },
+  writing_reading: {
+    question: "Do people use it to write or read?",
+    topic: "purpose",
+    cluster: "object_use",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.86,
+    answerability: 0.96,
+  },
+  keeps_time: {
+    question: "Does it keep or measure time?",
+    topic: "purpose",
+    cluster: "object_use",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.86,
+    answerability: 0.94,
+  },
+  optical_lens: {
+    question: "Does it have glass lenses to look through?",
+    topic: "mechanism",
+    cluster: "object_optics",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.84,
+    answerability: 0.94,
+  },
+  outdoor_gear_item: {
+    question: "Do people mostly use it outdoors?",
+    topic: "environment",
+    cluster: "object_place",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["objects"],
+    priority: 0.84,
+    answerability: 0.93,
+  },
+  coastal_sea: {
+    question: "Is it right next to an ocean or sea?",
+    topic: "environment",
+    cluster: "place_water_edge",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.88,
+    answerability: 0.92,
+  },
+  warm_tropical: {
+    question: "Is it usually warm or hot there?",
+    topic: "environment",
+    cluster: "place_climate",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.87,
+    answerability: 0.92,
+    excludes: ["cold_climate"],
+  },
+  capital_city: {
+    question: "Is it a capital city?",
+    topic: "scale",
+    cluster: "place_scale",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.88,
+    answerability: 0.95,
+    requires: {
+      sovereign_country: ["NO", undefined],
+      natural_feature: ["NO", undefined],
+      water_body: ["NO", undefined],
+      landmark: ["NO", undefined],
+    },
+    implies: ["city", "human_made"],
+  },
+  religious_site: {
+    question: "Is it a temple, church, or holy site?",
+    topic: "type",
+    cluster: "place_kind_sub",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.87,
+    answerability: 0.95,
+    requires: {
+      sovereign_country: ["NO", undefined],
+      city: ["NO", undefined],
+      water_body: ["NO", undefined],
+    },
+    implies: ["human_made", "landmark"],
+  },
+  big_population: {
+    question: "Do millions of people live there?",
+    topic: "scale",
+    cluster: "place_size",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.85,
+    answerability: 0.91,
+    requires: {
+      natural_feature: ["NO", undefined],
+      water_body: ["NO", undefined],
+      landmark: ["NO", undefined],
+    },
+  },
+  popular_tourist_spot: {
+    question: "Do many tourists visit it every year?",
+    topic: "environment",
+    cluster: "place_fame",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.84,
+    answerability: 0.95,
+  },
+  very_old_history: {
+    question: "Is it famous for ancient history?",
+    topic: "era",
+    cluster: "place_history",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.86,
+    answerability: 0.93,
+  },
+  desert_dry: {
+    question: "Is it mostly dry or desert land?",
+    topic: "environment",
+    cluster: "place_climate",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.82,
+    answerability: 0.92,
+  },
+  snow_winter: {
+    question: "Does it often get snow in winter?",
+    topic: "environment",
+    cluster: "place_climate",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.82,
+    answerability: 0.91,
+    excludes: ["desert_dry"],
+  },
+  near_major_river: {
+    question: "Is it known for a big river?",
+    topic: "environment",
+    cluster: "place_water_edge",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.82,
+    answerability: 0.89,
+  },
+  english_widely_spoken: {
+    question: "Do most people there speak English?",
+    topic: "language",
+    cluster: "place_culture",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["places"],
+    priority: 0.84,
+    answerability: 0.93,
+  },
+  spicy: {
+    question: "Does it usually taste spicy?",
+    topic: "taste",
+    cluster: "food_taste",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.9,
+    answerability: 0.93,
+  },
+  has_rice: {
+    question: "Is it made with rice?",
+    topic: "ingredients",
+    cluster: "food_ingredients",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.89,
+    answerability: 0.95,
+  },
+  has_noodles_pasta: {
+    question: "Does it have noodles or pasta?",
+    topic: "ingredients",
+    cluster: "food_ingredients",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.88,
+    answerability: 0.96,
+  },
+  street_food: {
+    question: "Do people buy it as street food?",
+    topic: "format",
+    cluster: "food_serving",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.84,
+    answerability: 0.9,
+  },
+  eaten_with_hands: {
+    question: "Can you eat it with your hands?",
+    topic: "format",
+    cluster: "food_serving",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.86,
+    answerability: 0.94,
+  },
+  founded_before_1970: {
+    question: "Was this brand started before 1970?",
+    topic: "era",
+    cluster: "brand_era",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.86,
+    answerability: 0.86,
+    excludes: ["released_after_2010"],
+  },
+  video_games_brand: {
+    question: "Does it make video games or consoles?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.89,
+    answerability: 0.95,
+  },
+  sports_brand: {
+    question: "Is it a sports brand?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.87,
+    answerability: 0.94,
+  },
+  sells_online_digital: {
+    question: "Is it mainly an app or website?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.88,
+    answerability: 0.95,
+  },
+  sold_in_supermarkets: {
+    question: "Do people buy it in grocery stores?",
+    topic: "distribution",
+    cluster: "brand_distribution",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.87,
+    answerability: 0.95,
+  },
+  named_after_founder: {
+    question: "Is the brand named after a person?",
+    topic: "identity",
+    cluster: "brand_origin_story",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.84,
+    answerability: 0.9,
+  },
+  beauty_personal_care: {
+    question: "Does it make makeup, soap, or perfume?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.86,
+    answerability: 0.96,
+  },
+  media_entertainment_brand: {
+    question: "Does it make movies, games, or shows?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.86,
+    answerability: 0.95,
+  },
+  household_appliances: {
+    question: "Does it make home or kitchen gear?",
+    topic: "industry",
+    cluster: "brand_industry",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.85,
+    answerability: 0.93,
+  },
+  everyday_affordable: {
+    question: "Do normal people use it every day?",
+    topic: "segment",
+    cluster: "brand_tier",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["brands"],
+    priority: 0.86,
+    answerability: 0.94,
+  },
+  historical: {
+    question: "Did this person live before 1950?",
+    topic: "era",
+    cluster: "person_era",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.88,
+    answerability: 0.92,
+    requires: {
+      human: ["YES", "PROBABLY_YES", undefined],
+      fictional: ["NO", undefined],
+      alive: ["NO", undefined],
+    },
+  },
+  team_group: {
+    question: "Are they part of a famous group or team?",
+    topic: "role",
+    cluster: "character_group",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.84,
+    answerability: 0.9,
+  },
 };
 
 export const CATEGORY_REASONING_DIMENSIONS = {
-  characters: ["identity", "era", "geography", "career", "fiction", "medium"],
-  animals: ["taxonomy", "habitat", "size", "behaviour", "diet", "geography"],
-  objects: ["mechanism", "size", "environment", "material", "purpose"],
-  places: ["type", "scale", "geography", "environment"],
-  movies: ["format", "geography", "language", "era", "genre", "setting"],
+  characters: ["identity", "medium", "role", "abilities", "career", "geography", "era"],
+  animals: ["taxonomy", "habitat", "size", "diet", "appearance", "behaviour", "geography"],
+  objects: ["mechanism", "size", "environment", "purpose", "material", "era"],
+  places: ["type", "scale", "geography", "environment", "era"],
+  movies: ["format", "medium", "genre", "language", "era", "geography", "setting"],
   brands: ["industry", "geography", "segment", "era"],
-  food: ["format", "taste", "geography", "ingredients", "preparation"],
-  anything: ["identity", "format", "geography", "language", "mechanism", "taxonomy", "scale", "industry", "taste"],
+  food: ["format", "taste", "ingredients", "preparation", "geography"],
+  anything: ["identity", "format", "medium", "geography", "language", "mechanism", "taxonomy", "scale", "industry", "taste"],
 };
+
+const CONTINENT_TO_COUNTRIES = {
+  origin_north_america: ["origin_us", "origin_canada"],
+  origin_europe: ["origin_uk", "origin_france", "origin_germany", "origin_nordic", "portuguese"],
+  origin_asia: ["origin_india", "origin_south_india", "origin_east_asia", "origin_japan", "origin_korea", "origin_south_korea", "origin_sri_lanka", "origin_singapore"],
+  origin_south_america: ["argentine"],
+  origin_africa: [],
+  origin_oceania: [],
+};
+
+const COUNTRY_TO_CONTINENT = {};
+for (const [continent, countries] of Object.entries(CONTINENT_TO_COUNTRIES)) {
+  for (const country of countries) {
+    COUNTRY_TO_CONTINENT[country] = continent;
+  }
+}
 
 // Reverse `impliedBy` references stay synchronized automatically
 for (const def of Object.values(ATTRIBUTE_RULES)) {
@@ -1208,7 +2142,8 @@ export function getCategoryAttributes(category = "anything", extraAttributes = [
 
 function normalizeKnownMap(knownAttributes = {}) {
   const out = {};
-  for (const [k, v] of Object.entries(knownAttributes || {})) {
+  for (const [rawKey, v] of Object.entries(knownAttributes || {})) {
+    const k = rawKey === "origin_south_korea" ? "origin_korea" : rawKey;
     const boolVal = normalizeBoolean(v);
     if (boolVal === true) out[k] = "YES";
     else if (boolVal === false) out[k] = "NO";
@@ -1290,21 +2225,98 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
   // Category-universal child constraints when parent domain is ruled out
   if (
     expanded.animal === "NO" &&
-    ["mammal", "bird", "reptile", "amphibian", "fish", "invertebrate", "aquatic", "wild_animal", "carnivore", "larger_than_dog", "can_fly"].includes(attribute)
+    [
+      "mammal",
+      "bird",
+      "reptile",
+      "amphibian",
+      "fish",
+      "invertebrate",
+      "aquatic",
+      "wild_animal",
+      "carnivore",
+      "herbivore",
+      "domestic_pet",
+      "has_horns_antlers",
+      "nocturnal",
+      "larger_than_dog",
+      "can_fly",
+    ].includes(attribute)
   ) {
     return false;
   }
   if (
     expanded.physical_object === "NO" &&
-    ["electronic", "handheld", "portable", "metallic", "musical_instrument", "household_item", "wearable"].includes(attribute)
+    [
+      "electronic",
+      "handheld",
+      "portable",
+      "metallic",
+      "musical_instrument",
+      "household_item",
+      "wearable",
+      "measuring_tool",
+      "construction_tool",
+      "kitchen_item",
+    ].includes(attribute)
   ) {
     return false;
   }
   if (
     expanded.human_made === "NO" &&
-    ["city", "sovereign_country"].includes(attribute)
+    ["city", "sovereign_country", "historic_fort_or_ruin"].includes(attribute)
   ) {
     return false;
+  }
+
+  // Geographic mutual-exclusion suppression:
+  // Once abstract_concept is confirmed YES, geographic countries/origins do not apply.
+  if (
+    expanded.abstract_concept === "YES" &&
+    (attribute.startsWith("origin_") ||
+      attribute === "multi_origin" ||
+      attribute === "argentine" ||
+      attribute === "portuguese")
+  ) {
+    return false;
+  }
+
+  // Once a continent or specific single country is confirmed YES (without multi_origin),
+  // suppress unrelated continents and countries in different continents.
+  const multiOrigin =
+    expanded.multi_origin === "YES" || expanded.multi_origin === "PROBABLY_YES";
+  if (!multiOrigin) {
+    const confirmedContinents = Object.keys(CONTINENT_TO_COUNTRIES).filter(
+      (c) => expanded[c] === "YES"
+    );
+    const confirmedCountries = Object.keys(COUNTRY_TO_CONTINENT).filter(
+      (c) => expanded[c] === "YES"
+    );
+
+    if (CONTINENT_TO_COUNTRIES[attribute] && confirmedContinents.length > 0) {
+      if (!confirmedContinents.includes(attribute)) {
+        return false;
+      }
+    }
+
+    const parentContinent = COUNTRY_TO_CONTINENT[attribute];
+    if (parentContinent) {
+      if (confirmedCountries.length > 0 && !confirmedCountries.includes(attribute)) {
+        const isValidSubregionOfConfirmed =
+          (attribute === "origin_south_india" && confirmedCountries.includes("origin_india")) ||
+          (attribute === "origin_east_asia" &&
+            (confirmedCountries.includes("origin_japan") ||
+              confirmedCountries.includes("origin_korea") ||
+              confirmedCountries.includes("origin_china")));
+        if (!isValidSubregionOfConfirmed) return false;
+      }
+      if (
+        confirmedContinents.length > 0 &&
+        !confirmedContinents.includes(parentContinent)
+      ) {
+        return false;
+      }
+    }
   }
 
   const definition = ATTRIBUTE_RULES[attribute];
@@ -1347,4 +2359,9 @@ export function getAllQuestionDefinitions() {
   return { ...ATTRIBUTE_RULES };
 }
 
-export { simplifyQuestionText, validateSimpleQuestion };
+export {
+  CONTINENT_TO_COUNTRIES,
+  COUNTRY_TO_CONTINENT,
+  simplifyQuestionText,
+  validateSimpleQuestion,
+};
