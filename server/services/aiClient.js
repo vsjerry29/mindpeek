@@ -1,5 +1,17 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import Groq from "groq-sdk";
+import {
+  extractQuestionTraitDependencies,
+  findBannedLanguageTerms,
+  getCanonicalQuestionIntent,
+  simplifyQuestionText,
+  validateSimpleQuestion,
+} from "../engine/questionLanguage.js";
+import {
+  isCompatibleWithEvidence,
+  validateEntityForCategory,
+} from "../knowledge/entityValidator.js";
+import { meetsRequirements } from "../engine/questionGraph.js";
 
 export const MAX_QUESTIONS = 80;
 export const MIN_QUESTIONS_BEFORE_GUESS = 4;
@@ -26,12 +38,12 @@ export const VALID_CATEGORIES = new Set([
 const CATEGORY_LABELS = {
   characters: "Characters (real people or fictional characters)",
   animals: "Animals (living or extinct creatures)",
-  objects: "Objects (everyday items, tools, inventions, or things)",
-  places: "Places (countries, cities, landmarks, or natural wonders)",
-  movies: "Movies & TV (films, series, or animated shows)",
-  brands: "Brands (companies, products, or famous labels)",
+  objects: "Objects (everyday items, tools, or things)",
+  places: "Places (countries, cities, landmarks, or natural spots)",
+  movies: "Movies & TV (films, TV shows, or animated shows)",
+  brands: "Brands (companies, products, or labels)",
   food: "Food (dishes, fruits, snacks, or drinks)",
-  anything: "Anything (person, character, animal, object, place, work, or concept)",
+  anything: "Anything (person, animal, object, place, movie, or idea)",
 };
 
 const VALID_REACTIONS = new Set([
@@ -80,6 +92,15 @@ const STOP_WORDS = new Set([
   "brand",
   "food",
   "entity",
+  "he",
+  "she",
+  "they",
+  "him",
+  "her",
+  "his",
+  "their",
+  "hers",
+  "them",
   "in",
   "on",
   "or",
@@ -181,84 +202,84 @@ function isDisguisedEntityGuess(cleanQuestion) {
 
 const FALLBACK_BANK = {
   characters: [
-    "Is this character or person fictional?",
-    "Is this character or person originally from North America?",
-    "Are they primarily known from movies or television?",
-    "Are they known for sports or athletics?",
-    "Are they male?",
-    "Did they become famous after the year 2000?",
-    "Are they associated with science, politics, or history?",
-    "Do they wear a distinctive costume or uniform?",
+    "Is your character fictional?",
+    "Is your character from North America?",
+    "Is your character from Asia?",
+    "Is your character in movies or TV shows?",
+    "Is your character an athlete?",
+    "Is your character male?",
+    "Did they get famous after 2000?",
+    "Are they known for science or politics?",
   ],
   animals: [
     "Is it a mammal?",
-    "Does it live primarily in the wild rather than as a pet or farm animal?",
-    "Is it larger than a medium-sized dog?",
-    "Does it live primarily in or around water?",
-    "Is it native to Africa or Asia?",
-    "Is it mainly carnivorous?",
+    "Does it live in the wild?",
+    "Is it bigger than a dog?",
+    "Does it live in water?",
+    "Does it live in Africa or Asia?",
+    "Does it eat meat?",
     "Can it fly?",
-    "Is it covered in fur or hair rather than scales, feathers, or smooth skin?",
+    "Does it have fur or hair?",
   ],
   objects: [
-    "Does it use electricity or batteries to work?",
-    "Can you easily hold it in one hand?",
-    "Is it commonly found inside a typical home?",
-    "Is it used primarily for measuring, navigation, or scientific work?",
-    "Is it used to make or play music?",
-    "Is it used mainly outdoors for weather protection, travel, or sports?",
-    "Was it invented before the year 1900?",
-    "Does it have wheels or spinning gears?",
+    "Does it need electricity?",
+    "Can you hold it in one hand?",
+    "Do people keep it at home?",
+    "Can you wear it?",
+    "Does it play music?",
+    "Do you use it mostly outside?",
+    "Was it made before 1900?",
+    "Does it have wheels?",
   ],
   places: [
-    "Is it a natural feature rather than something built by humans?",
-    "Is it located in Europe or Asia?",
-    "Is it a whole country or sovereign nation?",
-    "Is it located near an ocean or major sea?",
-    "Is it a world-famous tourist landmark or monument?",
-    "Does it have a hot or tropical climate for most of the year?",
-    "Is it in the Southern Hemisphere?",
-    "Do millions of people live directly inside it?",
+    "Is it made by nature?",
+    "Is it in Europe or Asia?",
+    "Is it a country?",
+    "Is it near an ocean or sea?",
+    "Is it a famous landmark?",
+    "Is it usually hot there?",
+    "Is it a big city?",
+    "Do millions of people live there?",
   ],
   movies: [
-    "Is it a television series rather than a standalone movie?",
+    "Is it a TV show?",
     "Is it animated?",
-    "Was it first released after the year 2000?",
-    "Is it primarily a comedy or family-friendly story?",
-    "Does it involve science fiction, fantasy, or supernatural elements?",
-    "Was it originally produced in English in the United States?",
-    "Is it part of a multi-part franchise or sequel series?",
-    "Does it focus heavily on action, crime, or suspense?",
+    "Did it come out after 2010?",
+    "Is it a comedy?",
+    "Is it sci-fi or fantasy?",
+    "Is it from India?",
+    "Is it in English?",
+    "Is it an action or crime story?",
   ],
   brands: [
-    "Is it primarily a technology or electronics brand?",
-    "Is it a food, snack, or beverage brand?",
-    "Was the company founded in the United States?",
-    "Is it known mainly for clothing, shoes, or luxury fashion?",
-    "Was the brand founded before 1970?",
-    "Do consumers buy its products mostly in physical supermarkets?",
-    "Is its logo famously red, blue, or black-and-white?",
-    "Is it an automotive or transportation brand?",
+    "Is it a tech brand?",
+    "Is it a food or drink brand?",
+    "Is it from the United States?",
+    "Does it make clothes or shoes?",
+    "Was it started before 1970?",
+    "Do you buy it in grocery stores?",
+    "Is it a car brand?",
+    "Is it a luxury brand?",
   ],
   food: [
-    "Is it typically served as a sweet dish or dessert rather than savory?",
-    "Is it a natural fruit, vegetable, or raw ingredient rather than a prepared dish?",
-    "Is it usually eaten hot or cooked?",
-    "Did it originate in Europe or the Americas?",
-    "Is it a beverage or drinkable item?",
-    "Does it commonly contain meat, poultry, or seafood?",
-    "Does it typically contain dairy or cheese?",
-    "Is it commonly eaten with your hands without utensils?",
+    "Does it taste sweet?",
+    "Is it a fresh fruit or vegetable?",
+    "Do people eat it hot?",
+    "Is it from Asia?",
+    "Is it a drink?",
+    "Does it have meat or fish?",
+    "Does it have milk or cheese?",
+    "Can you eat it with your hands?",
   ],
   anything: [
-    "Is it a living thing or a real/fictional person?",
-    "Is it a physical object you could touch?",
-    "Is it created by humans rather than occurring naturally?",
-    "Is it fictional or imaginary?",
-    "Is it larger than a human being?",
-    "Is it found primarily indoors or in everyday homes?",
-    "Is it famous worldwide across many cultures?",
-    "Did it exist or originate before the year 1950?",
+    "Is it a living thing?",
+    "Can you touch it?",
+    "Did humans make it?",
+    "Is it fictional?",
+    "Is it bigger than a car?",
+    "Do people use it at home?",
+    "Is it famous worldwide?",
+    "Did it exist before 1950?",
   ],
 };
 
@@ -355,7 +376,12 @@ function jaccardSimilarity(tokensA, tokensB) {
   return union === 0 ? 0 : intersection / union;
 }
 
-export function detectQuestionIssue(question, answers = []) {
+export function detectQuestionIssue(
+  question,
+  answers = [],
+  expandedKnown = {},
+  category = "anything"
+) {
   const clean = sanitizeText(question, 220);
   if (!clean) return "Empty question text";
 
@@ -363,18 +389,64 @@ export function detectQuestionIssue(question, answers = []) {
     return "Do not ask if it is a specific named entity inside type='question'; ask a defining trait or return type='guess'";
   }
 
+  const banned = findBannedLanguageTerms(clean);
+  if (banned.length > 0) {
+    return `Avoid formal wording (${banned.join(", ")}); use simple everyday English`;
+  }
+
+  // Enforce category-specific relevance against real human characters
+  const isRealHuman =
+    expandedKnown?.human === "YES" ||
+    expandedKnown?.human === "PROBABLY_YES" ||
+    answers.some((a) => a?.answer === "Yes" && /\breal person\b/i.test(a.question));
+  if (
+    (category === "characters" || isRealHuman) &&
+    /\b(story happen|set in|takes place in|filmed in|shot in|what language|language it was|spoken language|originally in\b|\bin (?:the )?[a-z-]+ language\b|\b[a-z-]+-language\b|\b(?:korean|japanese|tamil|hindi|french|german|spanish|danish|swedish|norwegian|portuguese|italian|malayalam|telugu|bengali) (?:cinema|film|movie)s?|tamil movie|hindi movie|in korean|in japanese)\b/i.test(
+      clean
+    )
+  ) {
+    return "Inappropriate story-setting or film-production-language question for a real person";
+  }
+
+  // Canonical semantic identity & dependency conflict check across wording variants
+  const candidateIntent = getCanonicalQuestionIntent(clean);
+  const candidateDeps = extractQuestionTraitDependencies(clean);
+
+  for (const dep of candidateDeps) {
+    if (!meetsRequirements(dep, expandedKnown, category)) {
+      return `Trait '${dep}' is excluded by category or prior hierarchy`;
+    }
+    if (expandedKnown?.[dep] === "YES" || expandedKnown?.[dep] === "NO") {
+      // If single intent matches already-established trait, or composite asks something already ruled NO
+      if (candidateDeps.length === 1 || expandedKnown[dep] === "NO") {
+        return `Trait '${dep}' is already established (${expandedKnown[dep]})`;
+      }
+    }
+  }
+
+  if (
+    candidateDeps.length > 1 &&
+    candidateDeps.every((dep) => expandedKnown?.[dep] === "YES" || expandedKnown?.[dep] === "NO")
+  ) {
+    return "All traits in compound question are already established";
+  }
+
   const candidateNorm = clean.toLowerCase().replace(/[^a-z0-9]/g, "");
   const candidateTokens = normalizeQuestionTokens(clean);
 
   for (const item of answers) {
-    const prevNorm = sanitizeText(item.question, 220)
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
+    const prevClean = sanitizeText(item.question, 220);
+    const prevNorm = prevClean.toLowerCase().replace(/[^a-z0-9]/g, "");
     if (candidateNorm === prevNorm) {
       return `Exact duplicate of previous question: "${item.question}"`;
     }
 
-    const prevTokens = normalizeQuestionTokens(item.question);
+    const prevIntent = getCanonicalQuestionIntent(prevClean, item?.attribute || null);
+    if (candidateIntent && prevIntent && candidateIntent === prevIntent) {
+      return `Semantic duplicate of previous question "${item.question}" (${candidateIntent})`;
+    }
+
+    const prevTokens = normalizeQuestionTokens(prevClean);
     const sim = jaccardSimilarity(candidateTokens, prevTokens);
     if (sim >= 0.72) {
       return `Too similar to previous question: "${item.question}"`;
@@ -402,21 +474,34 @@ export function detectQuestionIssue(question, answers = []) {
     .filter((a) => a.answer === "No")
     .map((a) => a.question.toLowerCase());
 
-  // Prevent real-person vs fictional-medium origin traps
+  // Prevent real-person vs fictional-medium origin traps without deadlocking fictional follow-ups
   const isConfirmedRealPerson =
+    expandedKnown?.human === "YES" ||
+    expandedKnown?.human === "PROBABLY_YES" ||
     confirmedYes.some((q) => /\breal\b.*\bperson\b|\bhistorical figure\b|\bcurrently alive\b/.test(q)) ||
     confirmedNo.some((q) => /\bfictional\b/.test(q));
   const isConfirmedFictional =
-    confirmedYes.some((q) => /\bfictional\b|\bsuperhero\b|\bcomic book\b|\banime\b|\bvideo game\b/.test(q)) ||
-    confirmedNo.some((q) => /\breal\b.*\bperson\b/.test(q));
+    expandedKnown?.fictional === "YES" ||
+    expandedKnown?.fictional === "PROBABLY_YES" ||
+    confirmedYes.some((q) => /\bfictional\b|\bsuperhero\b|\bcomic book\b|\banime\b|\bvideo game\b/.test(q));
   if (
     isConfirmedRealPerson &&
     /\bfrom a (movie|tv|television|book|novel|comic|video game|manga)\b|\boriginate from\b/.test(candidateLower)
   ) {
     return "Redundant fictional-medium question for a confirmed real person";
   }
-  if (isConfirmedFictional && /\bfictional\b|\breal person\b/.test(candidateLower)) {
+  if (
+    isConfirmedFictional &&
+    (/\bfictional\b/.test(candidateLower) || /\breal person\b/.test(candidateLower))
+  ) {
     return "Fictional vs real-person distinction is already answered";
+  }
+  if (
+    expandedKnown?.human === "NO" &&
+    /\breal\b.*\bperson\b/.test(candidateLower) &&
+    !/\bfictional\b/.test(candidateLower)
+  ) {
+    return "Real-person distinction is already answered";
   }
 
   // Prevent scientist vs athlete / sports domain contradictions
@@ -540,7 +625,9 @@ function extractJsonObject(rawText) {
   if (!rawText || typeof rawText !== "string") {
     throw new Error("Empty model output");
   }
-  const trimmed = rawText.trim();
+  const trimmed = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
   try {
     return JSON.parse(trimmed);
   } catch {
@@ -636,6 +723,9 @@ export function normalizeModelTurn(
     question = `${question.replace(/[.!]+$/, "")}?`;
   }
 
+  const checked = validateSimpleQuestion(question, { autoSimplify: true });
+  question = checked.simplified || question;
+
   const issue = detectQuestionIssue(question, answers);
   if (issue) {
     throw new Error(issue);
@@ -650,14 +740,14 @@ export function normalizeModelTurn(
 }
 
 const EXTRA_FALLBACK_BANK = [
-  "Did it gain global recognition during the 20th century?",
-  "Is it strongly associated with Europe?",
-  "Would a typical person encounter or recognize it in everyday life?",
-  "Is it primarily aimed at families or younger audiences?",
-  "Is its commonly known name a single word?",
-  "Does it have a distinctive red, blue, gold, or black-and-white visual trait?",
-  "Is it closely connected to oceans, water, or cold climates?",
-  "Is it primarily associated with modern digital technology?",
+  "Did it become famous in the 1900s?",
+  "Is it from Europe?",
+  "Would most people know what it is?",
+  "Is it made mostly for kids or families?",
+  "Is its name just one word?",
+  "Is it red, blue, or black?",
+  "Does it connect to oceans, water, or snow?",
+  "Does it use modern computers or phones?",
 ];
 
 function pickFallbackQuestion(category, answers) {
@@ -667,7 +757,7 @@ function pickFallbackQuestion(category, answers) {
       return candidate;
     }
   }
-  return `Does it possess a signature visual trait taught in standard trivia (${answers.length + 1})?`;
+  return "Does it have a very famous color or shape?";
 }
 
 export function hasUsableKey(value) {
@@ -680,26 +770,372 @@ export function hasUsableKey(value) {
   );
 }
 
-const geminiModelCooldowns = new Map();
-const groqModelCooldowns = new Map();
+const geminiModelCooldowns = new Map(); // model -> { until, reason }
+const groqModelCooldowns = new Map(); // model -> { until, reason }
+const providerCooldowns = new Map(); // providerName -> { until, reason }
+const modelWindowLedger = new Map(); // `${provider}:${model}` -> { reqs: number[], toks: { ts, total }[], failures: number, softRpm, softTpm }
+const aiDiscoveryCache = new Map(); // cacheKey -> { ts, raw, provider }
+
+const DISCOVERY_CACHE_TTL_MS = 30 * 60 * 1000;
+const DISCOVERY_CACHE_MAX_ENTRIES = 120;
+
+const PROVIDER_SOFT_BUDGETS = {
+  gemini: { softRpm: 10, softTpm: 180_000 },
+  groq: { softRpm: 24, softTpm: 6_200 },
+};
+
+const apiUsageStats = {
+  totalRequests: 0,
+  failedRequests: 0,
+  skippedCooldownRequests: 0,
+  cacheHits: 0,
+  geminiRequests: 0,
+  groqRequests: 0,
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+  byModel: {},
+};
+
+function recordApiCallTelemetry({
+  providerName,
+  model,
+  success,
+  promptTokens = 0,
+  completionTokens = 0,
+  totalTokens = 0,
+}) {
+  apiUsageStats.totalRequests++;
+  if (!success) apiUsageStats.failedRequests++;
+  if (providerName === "gemini") apiUsageStats.geminiRequests++;
+  else if (providerName === "groq") apiUsageStats.groqRequests++;
+  apiUsageStats.promptTokens += Number(promptTokens || 0);
+  apiUsageStats.completionTokens += Number(completionTokens || 0);
+  apiUsageStats.totalTokens += Number(
+    totalTokens || promptTokens + completionTokens || 0
+  );
+
+  if (!apiUsageStats.byModel[model]) {
+    apiUsageStats.byModel[model] = {
+      requests: 0,
+      failures: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+    };
+  }
+  const slot = apiUsageStats.byModel[model];
+  slot.requests++;
+  if (!success) slot.failures++;
+  slot.promptTokens += Number(promptTokens || 0);
+  slot.completionTokens += Number(completionTokens || 0);
+}
+
+export function getApiUsageStats() {
+  return {
+    ...apiUsageStats,
+    byModel: Object.fromEntries(
+      Object.entries(apiUsageStats.byModel).map(([k, v]) => [k, { ...v }])
+    ),
+  };
+}
+
+export function resetApiUsageStats() {
+  apiUsageStats.totalRequests = 0;
+  apiUsageStats.failedRequests = 0;
+  apiUsageStats.skippedCooldownRequests = 0;
+  apiUsageStats.cacheHits = 0;
+  apiUsageStats.geminiRequests = 0;
+  apiUsageStats.groqRequests = 0;
+  apiUsageStats.promptTokens = 0;
+  apiUsageStats.completionTokens = 0;
+  apiUsageStats.totalTokens = 0;
+  apiUsageStats.byModel = {};
+}
 
 export function resetProviderCooldowns() {
   geminiModelCooldowns.clear();
   groqModelCooldowns.clear();
+  providerCooldowns.clear();
+  modelWindowLedger.clear();
+}
+
+export function resetDiscoveryCache() {
+  aiDiscoveryCache.clear();
+}
+
+function getWindowSlot(provider, model) {
+  const key = `${provider}:${model}`;
+  let slot = modelWindowLedger.get(key);
+  if (!slot) {
+    const budget = PROVIDER_SOFT_BUDGETS[provider] || { softRpm: 15, softTpm: 12000 };
+    slot = {
+      reqs: [],
+      toks: [],
+      failures: 0,
+      softRpm: budget.softRpm,
+      softTpm: budget.softTpm,
+    };
+    modelWindowLedger.set(key, slot);
+  }
+  const cutoff = Date.now() - 60_000;
+  slot.reqs = slot.reqs.filter((ts) => ts > cutoff);
+  slot.toks = slot.toks.filter((item) => item.ts > cutoff);
+  return slot;
+}
+
+function recordWindowUsage(provider, model, totalTokens = 0, headers = null) {
+  const slot = getWindowSlot(provider, model);
+  const now = Date.now();
+  slot.reqs.push(now);
+  if (totalTokens > 0) {
+    slot.toks.push({ ts: now, total: Number(totalTokens) });
+  }
+  slot.failures = 0;
+
+  if (headers?.get) {
+    const remReq = Number(headers.get("x-ratelimit-remaining-requests"));
+    const remTok = Number(headers.get("x-ratelimit-remaining-tokens"));
+    if (Number.isFinite(remReq) && remReq <= 0) {
+      const resetMs = parseRateLimitWaitMs({ headers }, 5000);
+      setModelCooldown(provider, model, resetMs, "header_rpm_exhausted");
+    } else if (Number.isFinite(remTok) && remTok < 450) {
+      const resetMs = parseHeaderResetDurationMs(headers.get("x-ratelimit-reset-tokens")) || 8000;
+      setModelCooldown(provider, model, resetMs, "header_tpm_exhausted");
+    }
+  }
+}
+
+function getCooldownMap(provider) {
+  return provider === "gemini" ? geminiModelCooldowns : groqModelCooldowns;
+}
+
+function setModelCooldown(provider, model, durationMs, reason = "rate_limit") {
+  const map = getCooldownMap(provider);
+  const nextUntil = Date.now() + Math.max(1000, Number(durationMs) || 8000);
+  const prev = map.get(model);
+  if (!prev || nextUntil > prev.until) {
+    map.set(model, { until: nextUntil, reason });
+  }
+}
+
+function getModelCooldownRemainingMs(provider, model) {
+  const now = Date.now();
+  const pEntry = providerCooldowns.get(provider);
+  const pRem = pEntry && pEntry.until > now ? pEntry.until - now : 0;
+  const mEntry = getCooldownMap(provider).get(model);
+  const mRem = mEntry && mEntry.until > now ? mEntry.until - now : 0;
+  return Math.max(pRem, mRem);
+}
+
+function estimateModelHeadroom(provider, model, expectedTokens = 650) {
+  if (getModelCooldownRemainingMs(provider, model) > 0) return 0;
+  const slot = getWindowSlot(provider, model);
+  const usedReqs = slot.reqs.length;
+  const usedToks = slot.toks.reduce((sum, item) => sum + item.total, 0);
+  if (usedReqs >= slot.softRpm) return 0;
+  if (provider === "groq" && usedToks + expectedTokens > slot.softTpm) return 0;
+  const rpmRatio = (slot.softRpm - usedReqs) / slot.softRpm;
+  const tpmRatio = (slot.softTpm - usedToks) / slot.softTpm;
+  return Math.max(0.05, Math.min(rpmRatio, tpmRatio) - slot.failures * 0.12);
+}
+
+function getConfiguredGeminiModels() {
+  return [
+    ...new Set(
+      [
+        process.env.GEMINI_MODEL || "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-flash-lite-latest",
+        "gemini-3.1-flash-lite-preview",
+      ].filter(Boolean)
+    ),
+  ];
+}
+
+function getConfiguredGroqModels() {
+  return [
+    ...new Set(
+      [
+        process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b",
+      ].filter(Boolean)
+    ),
+  ];
+}
+
+export function exportProviderCooldowns() {
+  const now = Date.now();
+  const pickLong = (map) => {
+    const out = {};
+    for (const [k, v] of map.entries()) {
+      if (v && v.until - now >= 30_000) {
+        out[k] = { until: v.until, reason: v.reason };
+      }
+    }
+    return out;
+  };
+  return {
+    gemini: pickLong(geminiModelCooldowns),
+    groq: pickLong(groqModelCooldowns),
+    providers: pickLong(providerCooldowns),
+  };
+}
+
+export function importProviderCooldowns(snapshot = {}) {
+  const now = Date.now();
+  const applyMap = (src, target) => {
+    for (const [k, v] of Object.entries(src || {})) {
+      const until = Number(v?.until || 0);
+      if (until > now) {
+        const prev = target.get(k);
+        if (!prev || until > prev.until) {
+          target.set(k, { until, reason: String(v?.reason || "synced_cooldown") });
+        }
+      }
+    }
+  };
+  applyMap(snapshot.gemini, geminiModelCooldowns);
+  applyMap(snapshot.groq, groqModelCooldowns);
+  applyMap(snapshot.providers, providerCooldowns);
+}
+
+export function exportDiscoveryCache(limit = 50) {
+  const now = Date.now();
+  const entries = [];
+  for (const [key, val] of aiDiscoveryCache.entries()) {
+    if (now - val.ts < DISCOVERY_CACHE_TTL_MS) {
+      entries.push({ key, ts: val.ts, raw: val.raw, provider: val.provider });
+    }
+  }
+  return entries.slice(-limit);
+}
+
+export function importDiscoveryCache(entries = []) {
+  const now = Date.now();
+  for (const entry of entries || []) {
+    if (!entry?.key || !entry?.raw || now - Number(entry.ts || 0) >= DISCOVERY_CACHE_TTL_MS) {
+      continue;
+    }
+    if (!aiDiscoveryCache.has(entry.key)) {
+      if (aiDiscoveryCache.size >= DISCOVERY_CACHE_MAX_ENTRIES) {
+        const oldest = aiDiscoveryCache.keys().next().value;
+        if (oldest) aiDiscoveryCache.delete(oldest);
+      }
+      aiDiscoveryCache.set(entry.key, {
+        ts: Number(entry.ts),
+        raw: entry.raw,
+        provider: entry.provider || "cache:remote-hydrated",
+      });
+    }
+  }
 }
 
 function isRateLimitError(error) {
   const status = error?.status ?? error?.code;
   const msg = String(error?.message || "");
-  return status === 429 || msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
+  return (
+    status === 429 ||
+    msg.includes("429") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    /rate[_\s-]?limit|too many requests|quota exceeded/i.test(msg)
+  );
 }
 
-function getGeminiCooldownMs(error) {
-  const msg = String(error?.message || "");
-  if (msg.includes("PerDay") || msg.includes("per day") || msg.includes("RequestsPerDay")) {
-    return 30 * 60 * 1000;
+function parseHeaderResetDurationMs(rawHeader) {
+  if (!rawHeader) return null;
+  const clean = String(rawHeader).trim();
+  const minSec = clean.match(/^(?:(\d+)m)?(\d+(?:\.\d+)?)s$/i);
+  if (minSec) {
+    const mins = Number(minSec[1] || 0);
+    const secs = Number(minSec[2] || 0);
+    return Math.ceil((mins * 60 + secs) * 1000) + 400;
   }
-  return 8_000;
+  const msOnly = clean.match(/^(\d+(?:\.\d+)?)ms$/i);
+  if (msOnly) return Math.ceil(Number(msOnly[1])) + 300;
+  const numericSec = Number(clean);
+  if (Number.isFinite(numericSec) && numericSec > 0) {
+    return Math.ceil(numericSec * 1000) + 300;
+  }
+  return null;
+}
+
+function extractRetryAfterMs(error) {
+  const h = error?.headers;
+  if (h?.get) {
+    const retryHeader = parseHeaderResetDurationMs(h.get("retry-after"));
+    if (retryHeader) return Math.min(Math.max(retryHeader, 1500), 180_000);
+    const resetReq = parseHeaderResetDurationMs(h.get("x-ratelimit-reset-requests"));
+    if (resetReq) return Math.min(Math.max(resetReq, 1500), 180_000);
+    const resetTok = parseHeaderResetDurationMs(h.get("x-ratelimit-reset-tokens"));
+    if (resetTok) return Math.min(Math.max(resetTok, 1500), 180_000);
+  }
+
+  const msg = String(error?.message || "");
+  const jsonRetryDelay = msg.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  if (jsonRetryDelay) {
+    return Math.min(Math.max(Math.ceil(Number(jsonRetryDelay[1]) * 1000) + 500, 2000), 180_000);
+  }
+  const secMatch = msg.match(/(?:retry|try again)\s+in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
+  if (secMatch) {
+    const mins = Number(secMatch[1] || 0);
+    const secs = Number(secMatch[2] || 0);
+    return Math.min(Math.max(Math.ceil((mins * 60 + secs) * 1000) + 400, 1500), 180_000);
+  }
+  const msMatch = msg.match(/(?:retry|try again)\s+in\s+(\d+(?:\.\d+)?)ms/i);
+  if (msMatch) {
+    return Math.min(Math.max(Math.ceil(Number(msMatch[1])) + 300, 1200), 60_000);
+  }
+  return null;
+}
+
+export function classifyProviderError(provider, error, model = "") {
+  const status = Number(error?.status ?? error?.code ?? error?.error?.code);
+  const msg = `${String(error?.message || "")} ${JSON.stringify(error?.details || error?.error?.details || "")}`;
+  const slot = model ? getWindowSlot(provider, model) : null;
+  if (slot) slot.failures += 1;
+
+  if (status === 401 || status === 403 || /API_KEY_INVALID|invalid[_\s]api[_\s]key|unauthorized/i.test(msg)) {
+    return { scope: "provider", cooldownMs: 60 * 60 * 1000, reason: "auth_failed" };
+  }
+  if (status === 404 || /model[_\s]not[_\s]found|does not exist|not found for API version/i.test(msg)) {
+    return { scope: "model", cooldownMs: 6 * 60 * 60 * 1000, reason: "model_not_found" };
+  }
+
+  if (isRateLimitError(error)) {
+    const explicitWaitMs = extractRetryAfterMs(error);
+    const isDailyOrZero =
+      /PerDay|per day|RequestsPerDay|GenerateRequestsPerDay|RPD|TPD|"limit"\s*:\s*"?0"?|limit:\s*0/i.test(
+        msg
+      ) ||
+      (/exceeded your current quota|plan and billing/i.test(msg) && explicitWaitMs === null);
+
+    if (isDailyOrZero) {
+      return {
+        scope: "model",
+        cooldownMs: 30 * 60 * 1000,
+        reason: "daily_or_zero_quota",
+        isBillingOrZeroQuota: /plan and billing|limit:\s*0/i.test(msg),
+      };
+    }
+
+    return {
+      scope: "model",
+      cooldownMs: explicitWaitMs || 15_000,
+      reason: "rpm_or_tpm_limit",
+    };
+  }
+
+  if (status === 500 || status === 502 || status === 503 || error?.name === "AbortError" || /unavailable|overloaded|timed out/i.test(msg)) {
+    const exp = Math.min(20_000 * 2 ** Math.min(slot?.failures || 0, 2), 90_000);
+    return { scope: "model", cooldownMs: exp, reason: "transient_unavailable" };
+  }
+
+  return { scope: "none", cooldownMs: 0, reason: "unknown_error" };
+}
+
+function parseRateLimitWaitMs(error, fallbackMs = 5000) {
+  return extractRetryAfterMs(error) || fallbackMs;
 }
 
 function withTimeout(promise, ms, label = "Operation timed out") {
@@ -717,17 +1153,89 @@ function withTimeout(promise, ms, label = "Operation timed out") {
 }
 
 function getReadyGeminiModels() {
-  const primaryModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const candidateModels = [
-    ...new Set([
-      primaryModel,
-      "gemini-3.1-flash-lite-preview",
-    ]),
-  ];
-  const now = Date.now();
-  return candidateModels.filter(
-    (m) => (geminiModelCooldowns.get(m) || 0) <= now
+  if (providerCooldowns.get("gemini")?.until > Date.now()) {
+    return [];
+  }
+  return getConfiguredGeminiModels()
+    .map((m) => ({ model: m, headroom: estimateModelHeadroom("gemini", m) }))
+    .filter((item) => item.headroom > 0)
+    .map((item) => item.model);
+}
+
+function getReadyGroqModels(expectedTokens = 650) {
+  if (providerCooldowns.get("groq")?.until > Date.now()) {
+    return [];
+  }
+  return getConfiguredGroqModels()
+    .map((m) => ({
+      model: m,
+      headroom: estimateModelHeadroom("groq", m, expectedTokens),
+    }))
+    .filter((item) => item.headroom > 0)
+    .map((item) => item.model);
+}
+
+export function chooseProviderOrder({ allowGemini, allowGroq, expectedTokens = 650 }) {
+  const gemModels = allowGemini ? getReadyGeminiModels() : [];
+  const groqModels = allowGroq ? getReadyGroqModels(expectedTokens) : [];
+
+  const gemHeadroom = gemModels.reduce(
+    (best, m) => Math.max(best, estimateModelHeadroom("gemini", m, expectedTokens)),
+    0
   );
+  const groqHeadroom = groqModels.reduce(
+    (best, m) => Math.max(best, estimateModelHeadroom("groq", m, expectedTokens)),
+    0
+  );
+
+  if (gemHeadroom > 0 && groqHeadroom === 0) return ["gemini"];
+  if (groqHeadroom > 0 && gemHeadroom === 0) return ["groq"];
+  if (gemHeadroom === 0 && groqHeadroom === 0) return [];
+
+  const preferred =
+    String(process.env.PREFER_PROVIDER || "").toLowerCase() === "groq" ? "groq" : "gemini";
+  if (preferred === "groq") {
+    return groqHeadroom < 0.2 && gemHeadroom >= groqHeadroom + 0.25
+      ? ["gemini", "groq"]
+      : ["groq", "gemini"];
+  }
+  return gemHeadroom < 0.2 && groqHeadroom >= gemHeadroom + 0.25
+    ? ["groq", "gemini"]
+    : ["gemini", "groq"];
+}
+
+export function getProviderHealthStatus() {
+  const now = Date.now();
+  const buildModelDetails = (provider, models) =>
+    models.map((model) => {
+      const entry = getCooldownMap(provider).get(model);
+      const remainingMs = entry && entry.until > now ? entry.until - now : 0;
+      return {
+        model,
+        ready: remainingMs === 0 && estimateModelHeadroom(provider, model) > 0,
+        cooldownRemainingSec: Math.ceil(remainingMs / 1000),
+        cooldownReason: remainingMs > 0 ? entry.reason : null,
+      };
+    });
+
+  const gemConfigured = hasUsableKey(process.env.GEMINI_API_KEY);
+  const groqConfigured = hasUsableKey(process.env.GROQ_API_KEY);
+  const gemModels = buildModelDetails("gemini", getConfiguredGeminiModels());
+  const groqModels = buildModelDetails("groq", getConfiguredGroqModels());
+
+  return {
+    gemini: {
+      configured: gemConfigured,
+      ready: gemConfigured && gemModels.some((m) => m.ready),
+      models: gemModels,
+    },
+    groq: {
+      configured: groqConfigured,
+      ready: groqConfigured && groqModels.some((m) => m.ready),
+      models: groqModels,
+    },
+    discoveryCacheSize: aiDiscoveryCache.size,
+  };
 }
 
 async function defaultCallGemini({
@@ -736,25 +1244,28 @@ async function defaultCallGemini({
   timeoutMs = 5500,
   responseSchema = GEMINI_RESPONSE_SCHEMA,
   maxOutputTokens = 650,
+  createClientFn = null,
 }) {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!hasUsableKey(apiKey)) {
+  if (!createClientFn && !hasUsableKey(apiKey)) {
     throw new Error("GEMINI_API_KEY not configured");
   }
 
   const readyModels = getReadyGeminiModels();
   if (readyModels.length === 0) {
-    const err = new Error("Gemini models temporarily in 429 cooldown");
+    apiUsageStats.skippedCooldownRequests++;
+    const err = new Error("Gemini models in quota/rate-limit cooldown");
     err.status = 429;
     throw err;
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = createClientFn ? createClientFn() : new GoogleGenAI({ apiKey });
   let lastError = null;
+  const modelsToTry = readyModels.slice(0, 2);
   const perModelTimeout =
-    readyModels.length === 1 ? Math.min(timeoutMs, 7500) : Math.min(timeoutMs, 5000);
+    modelsToTry.length === 1 ? Math.min(timeoutMs, 7000) : Math.min(timeoutMs, 4800);
 
-  for (const model of readyModels) {
+  for (const model of modelsToTry) {
     try {
       const response = await withTimeout(
         ai.models.generateContent({
@@ -781,21 +1292,55 @@ async function defaultCallGemini({
         throw new Error(`Gemini (${model}) returned empty text`);
       }
 
+      const um = response?.usageMetadata || {};
+      const totalTokens =
+        Number(um.totalTokenCount) ||
+        Number(um.promptTokenCount || 0) + Number(um.candidatesTokenCount || 0);
+      recordWindowUsage("gemini", model, totalTokens);
+      recordApiCallTelemetry({
+        providerName: "gemini",
+        model,
+        success: true,
+        promptTokens: um.promptTokenCount || 0,
+        completionTokens: um.candidatesTokenCount || 0,
+        totalTokens,
+      });
+
       return {
         parsed: extractJsonObject(text),
         provider: `gemini:${model}`,
+        usage: {
+          promptTokens: um.promptTokenCount || 0,
+          completionTokens: um.candidatesTokenCount || 0,
+          totalTokens,
+        },
       };
     } catch (error) {
+      recordApiCallTelemetry({ providerName: "gemini", model, success: false });
       lastError = error;
-      if (isRateLimitError(error)) {
-        geminiModelCooldowns.set(model, Date.now() + getGeminiCooldownMs(error));
-        continue;
+      const cls = classifyProviderError("gemini", error, model);
+      if (cls.scope === "provider") {
+        providerCooldowns.set("gemini", {
+          until: Date.now() + cls.cooldownMs,
+          reason: cls.reason,
+        });
+        break;
       }
-      if (error?.status === 503) {
-        geminiModelCooldowns.set(model, Date.now() + 20_000);
-        continue;
-      }
-      if (error?.name === "AbortError" || error?.status === 404) {
+      if (cls.cooldownMs > 0) {
+        setModelCooldown("gemini", model, cls.cooldownMs, cls.reason);
+        if (cls.isBillingOrZeroQuota) {
+          // Account/billing-level quota zero affects the project free tier; cool provider after 2nd failure or immediate billing error
+          const priorBlocked = modelsToTry
+            .slice(0, modelsToTry.indexOf(model))
+            .some((prevM) => getModelCooldownRemainingMs("gemini", prevM) >= 15 * 60 * 1000);
+          if (priorBlocked || modelsToTry.length === 1) {
+            providerCooldowns.set("gemini", {
+              until: Date.now() + cls.cooldownMs,
+              reason: cls.reason,
+            });
+            break;
+          }
+        }
         continue;
       }
       throw error;
@@ -805,120 +1350,160 @@ async function defaultCallGemini({
   throw lastError || new Error("All Gemini models failed");
 }
 
-async function defaultCallGroq({ systemPrompt, userPrompt, timeoutMs = 10000 }) {
+async function executeSingleGroqRequest({
+  groq,
+  model,
+  systemPrompt,
+  userPrompt,
+  maxTokens,
+  timeoutMs,
+  useJsonFormat = true,
+}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const payload = {
+      model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      temperature: 0.2,
+      max_tokens: maxTokens,
+      ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
+      ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+    };
+
+    const completion = await withTimeout(
+      groq.chat.completions.create(payload, { signal: controller.signal }),
+      timeoutMs + 400,
+      `Groq (${model}) request timed out`
+    );
+
+    const usage = completion?.usage || {};
+    const finishReason = completion?.choices?.[0]?.finish_reason || "unknown";
+    const content = completion?.choices?.[0]?.message?.content;
+    const usedTotal = Number(
+      usage.total_tokens || (usage.prompt_tokens || 0) + (usage.completion_tokens || 0)
+    );
+
+    if (!content || !content.trim()) {
+      recordWindowUsage("groq", model, usedTotal);
+      recordApiCallTelemetry({
+        providerName: "groq",
+        model,
+        success: false,
+        promptTokens: usage.prompt_tokens || 0,
+        completionTokens: usage.completion_tokens || 0,
+        totalTokens: usedTotal,
+      });
+      const emptyErr = new Error(
+        `Groq (${model}) returned empty content (${finishReason})`
+      );
+      emptyErr.retryWithoutJsonFormat = finishReason !== "length";
+      emptyErr.finishReason = finishReason;
+      throw emptyErr;
+    }
+
+    const parsed = extractJsonObject(content);
+    recordWindowUsage("groq", model, usedTotal);
+    recordApiCallTelemetry({
+      providerName: "groq",
+      model,
+      success: true,
+      promptTokens: usage.prompt_tokens || 0,
+      completionTokens: usage.completion_tokens || 0,
+      totalTokens: usedTotal,
+    });
+
+    return {
+      parsed,
+      provider: `groq:${model}`,
+      usage: {
+        promptTokens: usage.prompt_tokens || 0,
+        completionTokens: usage.completion_tokens || 0,
+        totalTokens: usedTotal,
+      },
+    };
+  } catch (error) {
+    if (!error?.retryWithoutJsonFormat) {
+      recordApiCallTelemetry({ providerName: "groq", model, success: false });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function defaultCallGroq({
+  systemPrompt,
+  userPrompt,
+  timeoutMs = 10000,
+  maxTokens = 700,
+  createClientFn = null,
+}) {
   const apiKey = process.env.GROQ_API_KEY;
-  if (!hasUsableKey(apiKey)) {
+  if (!createClientFn && !hasUsableKey(apiKey)) {
     throw new Error("GROQ_API_KEY not configured");
   }
 
-  const groq = new Groq({ apiKey, maxRetries: 0 });
-  const candidateModels = [
-    process.env.GROQ_MODEL || "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
-    "qwen/qwen3.8-27b",
-  ];
-  const uniqueModels = [...new Set(candidateModels)];
-  const now = Date.now();
-  const readyModels = uniqueModels.filter(
-    (m) => (groqModelCooldowns.get(m) || 0) <= now
-  );
-  const modelsToTry = readyModels.length > 0 ? readyModels : uniqueModels;
+  const readyModels = getReadyGroqModels(Math.min(maxTokens, 750));
+  if (readyModels.length === 0) {
+    apiUsageStats.skippedCooldownRequests++;
+    const err = new Error("Groq models in quota/rate-limit cooldown");
+    err.status = 429;
+    throw err;
+  }
+
+  const groq = createClientFn ? createClientFn() : new Groq({ apiKey, maxRetries: 0 });
+  const modelsToTry = readyModels.slice(0, 2);
 
   let lastError = null;
   for (const model of modelsToTry) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const payload = {
+      return await executeSingleGroqRequest({
+        groq,
         model,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.2,
-        max_tokens: 450,
-        response_format: { type: "json_object" },
-      };
-
-      if (model.startsWith("openai/gpt-oss")) {
-        payload.reasoning_effort = "low";
-      }
-
-      const completion = await withTimeout(
-        groq.chat.completions.create(payload, {
-          signal: controller.signal,
-        }),
-        timeoutMs + 400,
-        `Groq (${model}) request timed out`
-      );
-
-      const content = completion?.choices?.[0]?.message?.content;
-      if (!content || !content.trim()) {
-        throw new Error(`Groq (${model}) returned empty content`);
-      }
-
-      return {
-        parsed: extractJsonObject(content),
-        provider: `groq:${model}`,
-      };
+        systemPrompt,
+        userPrompt,
+        maxTokens,
+        timeoutMs,
+        useJsonFormat: true,
+      });
     } catch (error) {
       lastError = error;
-      if (isRateLimitError(error)) {
-        const msg = String(error?.message || "");
-        const dayExhausted = /per day|RPD|TPD/i.test(msg);
-        groqModelCooldowns.set(model, Date.now() + (dayExhausted ? 5 * 60 * 1000 : 5_000));
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+      const msg = String(error?.message || "");
+      const isFormatError =
+        Boolean(error?.retryWithoutJsonFormat) ||
+        (Number(error?.status) === 400 && /json_validate_failed|response_format/i.test(msg));
 
-  // If Groq hit a transient per-minute burst (not a daily TPD/RPD cap), wait briefly and retry
-  const lastMsg = String(lastError?.message || "");
-  if (isRateLimitError(lastError) && !/per day|RPD|TPD/i.test(lastMsg)) {
-    const retryAfterSec = Number(lastError?.headers?.get?.("retry-after"));
-    const waitMs =
-      Number.isFinite(retryAfterSec) && retryAfterSec > 0
-        ? Math.min(Math.max(retryAfterSec * 1000 + 250, 1800), 4200)
-        : 3200;
-    await new Promise((r) => setTimeout(r, waitMs));
-    const fallbackModel =
-      uniqueModels.find((m) => (groqModelCooldowns.get(m) || 0) - Date.now() < 60_000) ||
-      uniqueModels[0];
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const payload = {
-        model: fallbackModel,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.2,
-        max_tokens: 450,
-        response_format: { type: "json_object" },
-      };
-      if (fallbackModel.startsWith("openai/gpt-oss")) {
-        payload.reasoning_effort = "low";
+      if (isFormatError && !isRateLimitError(error)) {
+        try {
+          return await executeSingleGroqRequest({
+            groq,
+            model,
+            systemPrompt,
+            userPrompt,
+            maxTokens: Math.min(maxTokens, 750),
+            timeoutMs,
+            useJsonFormat: false,
+          });
+        } catch (plainErr) {
+          lastError = plainErr;
+        }
       }
-      const completion = await withTimeout(
-        groq.chat.completions.create(payload, {
-          signal: controller.signal,
-        }),
-        timeoutMs + 400,
-        `Groq (${fallbackModel}) retry timed out`
-      );
-      const content = completion?.choices?.[0]?.message?.content;
-      if (content && content.trim()) {
-        return {
-          parsed: extractJsonObject(content),
-          provider: `groq:${fallbackModel}`,
-        };
+
+      const cls = classifyProviderError("groq", lastError, model);
+      if (cls.scope === "provider") {
+        providerCooldowns.set("groq", {
+          until: Date.now() + cls.cooldownMs,
+          reason: cls.reason,
+        });
+        break;
       }
-    } catch (retryErr) {
-      lastError = retryErr;
-    } finally {
-      clearTimeout(timer);
+      if (cls.cooldownMs > 0) {
+        setModelCooldown("groq", model, cls.cooldownMs, cls.reason);
+      }
     }
   }
 
@@ -964,21 +1549,34 @@ export async function generateNextTurn(
   let fallbackTriggered = false;
 
   const useGeminiOverride = callGeminiFn !== defaultCallGemini;
-  const canTryGemini =
-    useGeminiOverride ||
-    (hasUsableKey(process.env.GEMINI_API_KEY) && getReadyGeminiModels().length > 0);
+  const useGroqOverride = callGroqFn !== defaultCallGroq;
+  const allowGemini = useGeminiOverride || hasUsableKey(process.env.GEMINI_API_KEY);
+  const allowGroq = useGroqOverride || hasUsableKey(process.env.GROQ_API_KEY);
 
-  // Try Gemini (with up to 1 validation retry if API transport succeeded)
-  if (canTryGemini) {
-    for (let gAttempt = 0; gAttempt < 2; gAttempt++) {
+  let providerOrder;
+  if (useGeminiOverride || useGroqOverride) {
+    providerOrder = [
+      ...(allowGemini ? ["gemini"] : []),
+      ...(allowGroq ? ["groq"] : []),
+    ];
+  } else {
+    providerOrder = chooseProviderOrder({ allowGemini, allowGroq, expectedTokens: 550 });
+  }
+
+  for (let pIdx = 0; pIdx < providerOrder.length; pIdx++) {
+    const provider = providerOrder[pIdx];
+    const callFn = provider === "gemini" ? callGeminiFn : callGroqFn;
+    if (pIdx > 0) fallbackTriggered = true;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
       const userPrompt = buildUserPrompt({ ...input, retryNote });
       let rawResponse;
       const t0 = Date.now();
       try {
-        rawResponse = await callGeminiFn({ systemPrompt, userPrompt, timeoutMs });
+        rawResponse = await callFn({ systemPrompt, userPrompt, timeoutMs });
       } catch (apiErr) {
-        const reason = sanitizeText(apiErr?.message || "Gemini error", 160);
-        errors.push(`gemini: ${reason}`);
+        const reason = sanitizeText(apiErr?.message || `${provider} error`, 160);
+        errors.push(`${provider}: ${reason}`);
         fallbackTriggered = true;
         break;
       }
@@ -988,61 +1586,37 @@ export async function generateNextTurn(
         return {
           ...turn,
           provider: rawResponse.provider,
-          fallbackUsed: false,
+          fallbackUsed: fallbackTriggered || pIdx > 0,
           latencyMs: Date.now() - t0,
         };
       } catch (valErr) {
         retryNote = sanitizeText(valErr?.message || "Invalid turn", 160);
-        errors.push(`gemini-validation: ${retryNote}`);
+        errors.push(`${provider}-validation: ${retryNote}`);
       }
     }
     fallbackTriggered = true;
-  } else if (hasUsableKey(process.env.GEMINI_API_KEY)) {
-    fallbackTriggered = true;
   }
 
-  // Fallback to Groq (with up to 1 validation retry)
-  if (hasUsableKey(process.env.GROQ_API_KEY) || callGroqFn !== defaultCallGroq) {
-    for (let qAttempt = 0; qAttempt < 2; qAttempt++) {
-      const userPrompt = buildUserPrompt({ ...input, retryNote });
-      let rawResponse;
-      const t0 = Date.now();
-      try {
-        rawResponse = await callGroqFn({ systemPrompt, userPrompt, timeoutMs });
-      } catch (apiErr) {
-        const reason = sanitizeText(apiErr?.message || "Groq error", 160);
-        errors.push(`groq: ${reason}`);
-        break;
-      }
-
-      try {
-        const turn = normalizeModelTurn(rawResponse.parsed, input);
-        return {
-          ...turn,
-          provider: rawResponse.provider,
-          fallbackUsed: fallbackTriggered,
-          latencyMs: Date.now() - t0,
-        };
-      } catch (valErr) {
-        retryNote = sanitizeText(valErr?.message || "Invalid turn", 160);
-        errors.push(`groq-validation: ${retryNote}`);
-      }
-    }
+  if (!useGeminiOverride && !useGroqOverride && providerOrder.length === 0) {
+    if (allowGemini) errors.push("gemini: models temporarily in cooldown");
+    if (allowGroq) errors.push("groq: models temporarily in cooldown");
   }
 
-  // If forceGuess failed due to transient short RPM cooldown (not PerDay limit), wait briefly and retry Gemini once
+  // Only wait briefly for forceGuess if a non-daily Gemini cooldown expires within <= 3s
   if (
     input.forceGuess &&
     !useGeminiOverride &&
-    hasUsableKey(process.env.GEMINI_API_KEY)
+    hasUsableKey(process.env.GEMINI_API_KEY) &&
+    !(providerCooldowns.get("gemini")?.until > Date.now())
   ) {
     const now = Date.now();
-    const soonestShortCooldown = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview"]
-      .map((m) => (geminiModelCooldowns.get(m) || 0) - now)
-      .filter((rem) => rem > 0 && rem <= 25_000)
+    const soonestShortCooldown = getConfiguredGeminiModels()
+      .map((m) => geminiModelCooldowns.get(m))
+      .filter((e) => e && e.reason !== "daily_or_zero_quota" && e.until - now > 0 && e.until - now <= 3000)
+      .map((e) => e.until - now)
       .sort((a, b) => a - b)[0];
     if (soonestShortCooldown !== undefined) {
-      await new Promise((r) => setTimeout(r, Math.min(soonestShortCooldown + 300, 6_000)));
+      await new Promise((r) => setTimeout(r, soonestShortCooldown + 250));
       try {
         const userPrompt = buildUserPrompt({ ...input, retryNote });
         const t0 = Date.now();
@@ -1094,8 +1668,8 @@ const DISCOVERY_RESPONSE_SCHEMA = {
         properties: {
           label: { type: Type.STRING },
           aliases: { type: Type.ARRAY, items: { type: Type.STRING } },
-          summary: { type: Type.STRING },
           wikipediaTitle: { type: Type.STRING },
+          traits: { type: Type.ARRAY, items: { type: Type.STRING } },
           attributePairs: {
             type: Type.ARRAY,
             items: {
@@ -1119,6 +1693,8 @@ const DISCOVERY_RESPONSE_SCHEMA = {
           question: { type: Type.STRING },
           attributeHint: { type: Type.STRING },
           topic: { type: Type.STRING },
+          yesFor: { type: Type.ARRAY, items: { type: Type.STRING } },
+          noFor: { type: Type.ARRAY, items: { type: Type.STRING } },
           entityAnswers: {
             type: Type.ARRAY,
             items: {
@@ -1138,17 +1714,40 @@ const DISCOVERY_RESPONSE_SCHEMA = {
   required: ["candidateQuestions"],
 };
 
-function sanitizeDiscoveryPayload(raw, answers = [], rejectedGuesses = []) {
+export function sanitizeDiscoveryPayload(
+  raw,
+  answers = [],
+  rejectedGuesses = [],
+  { expandedKnown = {}, category = "anything" } = {}
+) {
   const rejectedKeys = new Set((rejectedGuesses || []).map(normalizeEntityKey));
-  const searchQueries = Array.isArray(raw?.searchQueries)
-    ? raw.searchQueries.map((s) => sanitizeText(s, 80)).filter(Boolean).slice(0, 4)
-    : [];
+  const rawQueries = Array.isArray(raw?.searchQueries)
+    ? raw.searchQueries
+    : Array.isArray(raw?.queries)
+      ? raw.queries
+      : [];
+  const searchQueries = rawQueries
+    .map((s) => sanitizeText(s, 80))
+    .filter(Boolean)
+    .slice(0, 4);
 
   const candidates = [];
-  for (const item of Array.isArray(raw?.candidates) ? raw.candidates.slice(0, 8) : []) {
+  for (const item of Array.isArray(raw?.candidates) ? raw.candidates.slice(0, 6) : []) {
     const label = sanitizeText(item?.label || "", 100);
     if (!label || rejectedKeys.has(normalizeEntityKey(label))) continue;
     const attrs = {};
+    if (Array.isArray(item?.traits)) {
+      for (const t of item.traits) {
+        const ck = sanitizeText(t || "", 50).toLowerCase().replace(/[^a-z0-9_]/g, "_");
+        if (ck) attrs[ck] = true;
+      }
+    }
+    if (Array.isArray(item?.notTraits)) {
+      for (const t of item.notTraits) {
+        const ck = sanitizeText(t || "", 50).toLowerCase().replace(/[^a-z0-9_]/g, "_");
+        if (ck) attrs[ck] = false;
+      }
+    }
     if (Array.isArray(item?.attributePairs)) {
       for (const pair of item.attributePairs) {
         const k = sanitizeText(pair?.key || "", 50).toLowerCase().replace(/[^a-z0-9_]/g, "_");
@@ -1161,29 +1760,79 @@ function sanitizeDiscoveryPayload(raw, answers = [], rejectedGuesses = []) {
       }
     }
 
-    candidates.push({
+    const candidateObj = {
       label,
       aliases: Array.isArray(item?.aliases)
-        ? item.aliases.map((a) => sanitizeText(a, 80)).filter(Boolean).slice(0, 6)
+        ? item.aliases.map((a) => sanitizeText(a, 80)).filter(Boolean).slice(0, 5)
         : [],
       summary: sanitizeText(item?.summary || "", 120),
       wikipediaTitle: sanitizeText(item?.wikipediaTitle || label, 120),
       attributes: attrs,
-    });
+    };
+
+    if (
+      !validateEntityForCategory(
+        {
+          label: candidateObj.label,
+          types: [category],
+          attributes: attrs,
+          metadata: { summary: candidateObj.summary },
+        },
+        category
+      ).valid
+    ) {
+      continue;
+    }
+
+    if (
+      Object.keys(expandedKnown || {}).length > 0 &&
+      !isCompatibleWithEvidence({ attributes: attrs }, expandedKnown)
+    ) {
+      continue;
+    }
+
+    candidates.push(candidateObj);
   }
 
   const candidateQuestions = [];
+  const seenIntents = new Set();
   for (const qItem of Array.isArray(raw?.candidateQuestions)
     ? raw.candidateQuestions.slice(0, 5)
     : []) {
-    let question = sanitizeText(qItem?.question || "", 200);
+    let question = sanitizeText(qItem?.question || qItem?.q || "", 200);
     if (!question) continue;
     if (!question.endsWith("?")) {
       question = `${question.replace(/[.!]+$/, "")}?`;
     }
-    if (detectQuestionIssue(question, answers)) continue;
+    const simplifiedCheck = validateSimpleQuestion(question, { autoSimplify: true, category });
+    question = simplifiedCheck.simplified || simplifyQuestionText(question, { category });
+    if (
+      !simplifiedCheck.valid ||
+      detectQuestionIssue(question, answers, expandedKnown, category)
+    ) {
+      continue;
+    }
+
+    const canonIntent = getCanonicalQuestionIntent(
+      question,
+      qItem?.attributeHint || qItem?.attr
+    );
+    if (seenIntents.has(canonIntent)) continue;
+    seenIntents.add(canonIntent);
 
     const entityAnswers = {};
+    if (Array.isArray(qItem?.yesFor)) {
+      for (const lbl of qItem.yesFor) {
+        const el = normalizeEntityKey(lbl);
+        if (el) entityAnswers[el] = true;
+      }
+    }
+    if (Array.isArray(qItem?.noFor)) {
+      for (const lbl of qItem.noFor) {
+        const el = normalizeEntityKey(lbl);
+        if (el) entityAnswers[el] = false;
+      }
+    }
     if (Array.isArray(qItem?.entityAnswers)) {
       for (const ea of qItem.entityAnswers) {
         const el = normalizeEntityKey(ea?.label);
@@ -1200,11 +1849,36 @@ function sanitizeDiscoveryPayload(raw, answers = [], rejectedGuesses = []) {
       }
     }
 
+    const deps = extractQuestionTraitDependencies(question);
+    const rawHint = sanitizeText(qItem?.attributeHint || qItem?.attr || "", 50)
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_");
+    const genericHints = new Set([
+      "medium",
+      "role",
+      "abilities",
+      "species",
+      "identity",
+      "career",
+      "geography",
+      "era",
+      "general",
+      "trait",
+      "concept",
+      "taxonomy",
+      "habitat",
+    ]);
+    const resolvedAttrHint =
+      deps.length === 1
+        ? deps[0]
+        : rawHint && !genericHints.has(rawHint)
+          ? rawHint
+          : canonIntent;
+
     candidateQuestions.push({
       question,
-      attributeHint: sanitizeText(qItem?.attributeHint || "", 50)
-        .toLowerCase()
-        .replace(/[^a-z0-9_]/g, "_"),
+      canonicalIntent: canonIntent,
+      attributeHint: resolvedAttrHint,
       topic: sanitizeText(qItem?.topic || "general", 24).toLowerCase(),
       entityAnswers,
     });
@@ -1213,12 +1887,133 @@ function sanitizeDiscoveryPayload(raw, answers = [], rejectedGuesses = []) {
   return { searchQueries, candidates, candidateQuestions };
 }
 
-export async function proposeCandidatesAndQuestions(
+function buildDiscoveryCacheKey({
+  category,
+  reasoningMode,
+  yesAttrs,
+  noAttrs,
+  unresolvedDimensions,
+  rejectedGuesses,
+  extraClues,
+}) {
+  const parts = [
+    category,
+    reasoningMode,
+    [...yesAttrs].sort().join(","),
+    [...noAttrs].sort().join(","),
+    [...unresolvedDimensions].slice(0, 3).sort().join(","),
+    (rejectedGuesses || []).map(normalizeEntityKey).filter(Boolean).sort().join(","),
+    (extraClues || []).slice(-4).join("|"),
+  ];
+  return parts.join("::");
+}
+
+function setDiscoveryCacheEntry(key, raw, provider) {
+  if (!key || !raw) return;
+  const hasUsefulOutput =
+    (Array.isArray(raw.candidates) && raw.candidates.length > 0) ||
+    (Array.isArray(raw.candidateQuestions) && raw.candidateQuestions.length > 0) ||
+    (Array.isArray(raw.searchQueries) && raw.searchQueries.length > 0);
+  if (!hasUsefulOutput) return;
+
+  if (aiDiscoveryCache.size >= DISCOVERY_CACHE_MAX_ENTRIES) {
+    const oldestKey = aiDiscoveryCache.keys().next().value;
+    if (oldestKey) aiDiscoveryCache.delete(oldestKey);
+  }
+  aiDiscoveryCache.set(key, {
+    ts: Date.now(),
+    raw,
+    provider,
+  });
+}
+
+function buildCompactDiscoveryPromptPayload({
+  category,
+  reasoningMode,
+  knownAttributes,
+  unresolvedDimensions,
+  conceptHypotheses,
+  stagnationSignals,
+  answers,
+  rejectedGuesses,
+  currentLeaders,
+}) {
+  const yesAttrs = [];
+  const noAttrs = [];
+  const coveredSet = new Set();
+
+  for (const [k, v] of Object.entries(knownAttributes || {})) {
+    if (v === "YES" || v === "PROBABLY_YES") {
+      yesAttrs.push(k);
+      coveredSet.add(k);
+    } else if (v === "NO" || v === "PROBABLY_NO") {
+      noAttrs.push(k);
+      coveredSet.add(k);
+    }
+  }
+
+  // Deduplicate Q/As already represented in canonical yesAttrs/noAttrs to cut prompt tokens ~45%
+  const extraYes = [];
+  const extraNo = [];
+  const extraUnknown = [];
+  for (const item of answers || []) {
+    const attr = item?.attribute;
+    const isCoveredStrict =
+      attr &&
+      coveredSet.has(attr) &&
+      (item.answer === "Yes" || item.answer === "No");
+    if (isCoveredStrict) continue;
+
+    if (item.answer === "Yes" || item.answer === "Probably") {
+      extraYes.push(item.answer === "Probably" ? `~${item.question}` : item.question);
+    } else if (item.answer === "No" || item.answer === "Probably Not") {
+      extraNo.push(item.answer === "Probably Not" ? `~${item.question}` : item.question);
+    } else if (item.answer === "Don't Know") {
+      extraUnknown.push(attr || item.question);
+    }
+  }
+
+  const extraClues = [
+    ...extraYes.slice(-4).map((q) => `+${q}`),
+    ...extraNo.slice(-4).map((q) => `-${q}`),
+  ];
+
+  const payload = {
+    cat: category,
+    mode: reasoningMode,
+    yes: yesAttrs,
+    no: noAttrs,
+    ...(unresolvedDimensions.length ? { need: unresolvedDimensions.slice(0, 3) } : {}),
+    ...(conceptHypotheses.length
+      ? { concepts: conceptHypotheses.slice(0, 2).map((c) => c?.id || c) }
+      : {}),
+    ...(stagnationSignals.length ? { signals: stagnationSignals.slice(0, 2) } : {}),
+    ...(extraYes.length ? { notesYes: extraYes.slice(-5) } : {}),
+    ...(extraNo.length ? { notesNo: extraNo.slice(-5) } : {}),
+    ...(extraUnknown.length ? { unk: extraUnknown.slice(-4) } : {}),
+    ...(rejectedGuesses.length ? { rej: rejectedGuesses } : {}),
+    ...(currentLeaders.length
+      ? { top: currentLeaders.slice(0, 3).map((c) => c?.label || c) }
+      : {}),
+  };
+
+  return {
+    payload,
+    yesAttrs,
+    noAttrs,
+    extraClues,
+  };
+}
+
+export async function planOpenWorldTurn(
   rawInput,
   {
     callGeminiFn = defaultCallGemini,
     callGroqFn = defaultCallGroq,
-    timeoutMs = 9500,
+    createGeminiClientFn = null,
+    createGroqClientFn = null,
+    timeoutMs = process.env.VERCEL === "1" ? 6500 : 9500,
+    bypassCache = false,
   } = {}
 ) {
   const category = VALID_CATEGORIES.has(rawInput?.category) ? rawInput.category : "anything";
@@ -1226,74 +2021,149 @@ export async function proposeCandidatesAndQuestions(
   const rejectedGuesses = Array.isArray(rawInput?.rejectedGuesses) ? rawInput.rejectedGuesses : [];
   const currentLeaders = Array.isArray(rawInput?.currentLeaders) ? rawInput.currentLeaders : [];
   const knownAttributes = rawInput?.knownAttributes || {};
+  const unresolvedDimensions = Array.isArray(rawInput?.unresolvedDimensions)
+    ? rawInput.unresolvedDimensions
+    : [];
+  const conceptHypotheses = Array.isArray(rawInput?.conceptHypotheses)
+    ? rawInput.conceptHypotheses
+    : [];
+  const reasoningMode = rawInput?.reasoningMode || "concept";
+  const stagnationSignals = Array.isArray(rawInput?.stagnationSignals)
+    ? rawInput.stagnationSignals
+    : [];
 
   const categoryHint = CATEGORY_LABELS[category] || CATEGORY_LABELS.anything;
-  const digest = summarizeHistory(answers, rejectedGuesses);
+  const sanitizeCtx = { expandedKnown: knownAttributes, category };
 
-  const systemPrompt = `You assist MindPeek's Bayesian 20Q engine in ${categoryHint}.
-Return JSON proposing:
-1) "searchQueries": 1-3 globally diverse candidate titles matching clues (include regional/non-Western cinema, sports, local culture, and obscure subjects—NEVER default to US/Hollywood unless established).
-2) "candidates": up to 5 specific unrejected candidate entities with attributePairs [{key,value}] aligned to prior answers.
-3) "candidateQuestions": 2-4 crisp, non-repetitive, everyday yes/no questions that split top candidates or probe origin/language/genre/defining traits. NEVER disguise a guess inside a question, NEVER enumerate years sequentially, NEVER contradict confirmedYes/confirmedNo. Include entityAnswers: [{label, value:"true"|"false"|"unknown"}].
-Output strict JSON only.`;
-
-  const userPrompt = JSON.stringify({
-    cat: category,
-    asked: answers.length,
-    leaders: currentLeaders.slice(0, 5),
-    knownAttrs: knownAttributes,
-    ...(digest.confirmedYes.length ? { yes: digest.confirmedYes } : {}),
-    ...(digest.probableYes.length ? { probYes: digest.probableYes } : {}),
-    ...(digest.confirmedNo.length ? { no: digest.confirmedNo } : {}),
-    ...(digest.probableNo.length ? { probNo: digest.probableNo } : {}),
-    ...(digest.uncertain.length ? { unknown: digest.uncertain } : {}),
-    ...(digest.rejectedGuesses.length ? { rejected: digest.rejectedGuesses } : {}),
+  const { payload, yesAttrs, noAttrs, extraClues } = buildCompactDiscoveryPromptPayload({
+    category,
+    reasoningMode,
+    knownAttributes,
+    unresolvedDimensions,
+    conceptHypotheses,
+    stagnationSignals,
+    answers,
+    rejectedGuesses,
+    currentLeaders,
   });
 
+  const useGeminiOverride = callGeminiFn !== defaultCallGemini;
+  const useGroqOverride = callGroqFn !== defaultCallGroq;
+  const canUseCache = !bypassCache && !useGeminiOverride && !useGroqOverride;
+
+  const cacheKey = buildDiscoveryCacheKey({
+    category,
+    reasoningMode,
+    yesAttrs,
+    noAttrs,
+    unresolvedDimensions,
+    rejectedGuesses,
+    extraClues,
+  });
+
+  if (canUseCache) {
+    const cached = aiDiscoveryCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < DISCOVERY_CACHE_TTL_MS) {
+      const sanitized = sanitizeDiscoveryPayload(
+        cached.raw,
+        answers,
+        rejectedGuesses,
+        sanitizeCtx
+      );
+      if (
+        sanitized.candidates.length > 0 ||
+        sanitized.candidateQuestions.length > 0 ||
+        sanitized.searchQueries.length > 0
+      ) {
+        apiUsageStats.cacheHits++;
+        return {
+          ...sanitized,
+          provider: `cache:${cached.provider}`,
+          fallbackUsed: false,
+          cacheHit: true,
+          usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          latencyMs: 1,
+        };
+      }
+    }
+  }
+
+  const systemPrompt = `MindPeek planner (${categoryHint}). Consider all countries & regions equally. Propose specific unrejected matches + simple yes/no splits matching EVERY clue.
+Return JSON only:
+{"searchQueries":["2-3 exact Wikipedia phrases"],"candidates":[{"label":"Name","traits":["true_keys"]}],"candidateQuestions":[{"question":"Simple 4-9 word Q?","attributeHint":"snake_key","topic":"topic","yesFor":["Name"],"noFor":["Name2"]}]}
+Rules: simple everyday English only; never repeat prior clues or banned words (entity,production,primarily,originate,possesses,protagonist,attributes); never ask film language/setting for real people.`;
+
+  const userPrompt = JSON.stringify(payload);
   const errors = [];
   let fallbackUsed = false;
 
-  const useGeminiOverride = callGeminiFn !== defaultCallGemini;
-  const canTryGemini =
+  const allowGemini =
     useGeminiOverride ||
-    (hasUsableKey(process.env.GEMINI_API_KEY) && getReadyGeminiModels().length > 0);
+    Boolean(createGeminiClientFn) ||
+    hasUsableKey(process.env.GEMINI_API_KEY);
+  const allowGroq =
+    useGroqOverride ||
+    Boolean(createGroqClientFn) ||
+    hasUsableKey(process.env.GROQ_API_KEY);
 
-  if (canTryGemini) {
-    const t0 = Date.now();
-    try {
-      const raw = await callGeminiFn({
-        systemPrompt,
-        userPrompt,
-        timeoutMs,
-        responseSchema: DISCOVERY_RESPONSE_SCHEMA,
-        maxOutputTokens: 900,
-      });
-      return {
-        ...sanitizeDiscoveryPayload(raw.parsed, answers, rejectedGuesses),
-        provider: raw.provider,
-        fallbackUsed: false,
-        latencyMs: Date.now() - t0,
-      };
-    } catch (err) {
-      errors.push(`gemini: ${sanitizeText(err?.message || "error", 120)}`);
-      fallbackUsed = true;
-    }
-  } else if (hasUsableKey(process.env.GEMINI_API_KEY)) {
-    fallbackUsed = true;
+  let providerOrder;
+  if (useGeminiOverride || useGroqOverride) {
+    providerOrder = [
+      ...(allowGemini ? ["gemini"] : []),
+      ...(allowGroq ? ["groq"] : []),
+    ];
+  } else {
+    providerOrder = chooseProviderOrder({ allowGemini, allowGroq, expectedTokens: 650 });
   }
 
-  if (hasUsableKey(process.env.GROQ_API_KEY) || callGroqFn !== defaultCallGroq) {
+  for (let i = 0; i < providerOrder.length; i++) {
+    const provider = providerOrder[i];
+    if (i > 0) fallbackUsed = true;
     const t0 = Date.now();
     try {
-      const raw = await callGroqFn({ systemPrompt, userPrompt, timeoutMs });
+      const raw =
+        provider === "gemini"
+          ? await callGeminiFn({
+              systemPrompt,
+              userPrompt,
+              timeoutMs,
+              responseSchema: DISCOVERY_RESPONSE_SCHEMA,
+              maxOutputTokens: 650,
+              ...(createGeminiClientFn ? { createClientFn: createGeminiClientFn } : {}),
+            })
+          : await callGroqFn({
+              systemPrompt,
+              userPrompt,
+              timeoutMs,
+              maxTokens: 700,
+              ...(createGroqClientFn ? { createClientFn: createGroqClientFn } : {}),
+            });
+
+      if (!useGeminiOverride && !useGroqOverride) {
+        setDiscoveryCacheEntry(cacheKey, raw.parsed, raw.provider);
+      }
+
       return {
-        ...sanitizeDiscoveryPayload(raw.parsed, answers, rejectedGuesses),
+        ...sanitizeDiscoveryPayload(raw.parsed, answers, rejectedGuesses, sanitizeCtx),
         provider: raw.provider,
         fallbackUsed,
+        cacheHit: false,
+        usage: raw.usage || null,
+        ...(errors.length > 0 ? { providerErrors: errors } : {}),
         latencyMs: Date.now() - t0,
       };
     } catch (err) {
-      errors.push(`groq: ${sanitizeText(err?.message || "error", 120)}`);
+      errors.push(`${provider}: ${sanitizeText(err?.message || "error", 160)}`);
+      fallbackUsed = true;
+    }
+  }
+
+  if (!useGeminiOverride && !useGroqOverride) {
+    if (allowGemini && !providerOrder.includes("gemini")) {
+      errors.push("gemini: models temporarily in rate-limit cooldown");
+    }
+    if (allowGroq && !providerOrder.includes("groq")) {
+      errors.push("groq: models temporarily in rate-limit cooldown");
     }
   }
 
@@ -1303,7 +2173,13 @@ Output strict JSON only.`;
     candidateQuestions: [],
     provider: "local:kb-engine",
     fallbackUsed: true,
+    rateLimited: errors.some((e) => /429|cooldown|quota/i.test(e)),
+    providerErrors: errors,
     latencyMs: 1,
     errors,
   };
+}
+
+export async function proposeCandidatesAndQuestions(rawInput, opts = {}) {
+  return planOpenWorldTurn(rawInput, opts);
 }

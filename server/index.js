@@ -7,7 +7,13 @@ import dotenv from "dotenv";
 import { ExternalKnowledgeRetriever } from "./knowledge/externalRetriever.js";
 import { KnowledgeBase } from "./knowledge/importer.js";
 import {
+  exportDiscoveryCache,
+  exportProviderCooldowns,
+  getApiUsageStats,
   getProviderAvailability,
+  getProviderHealthStatus,
+  importDiscoveryCache,
+  importProviderCooldowns,
   MAX_QUESTIONS,
   proposeCandidatesAndQuestions,
   sanitizeText,
@@ -17,6 +23,7 @@ import {
 import { HybridEngine } from "./services/hybridEngine.js";
 import { lookupEntityImage } from "./services/imageLookup.js";
 import { calculateRoundScore, GameStore } from "./services/sessionStore.js";
+import { TursoKnowledgeSync } from "./services/tursoKnowledgeSync.js";
 
 dotenv.config();
 
@@ -51,6 +58,8 @@ function isDevDiagnosticsAllowed(req, enableDiagnostics = false) {
 export function createMindPeekApp({
   databasePath,
   knowledgeDatabasePath,
+  tursoClient,
+  disableRemoteSync = false,
   disableRateLimit = false,
   enableDiagnostics = false,
   aiGenerateFn = null,
@@ -60,23 +69,48 @@ export function createMindPeekApp({
   callGeminiFn,
   callGroqFn,
 } = {}) {
+  const dynamicVercelOrigins = [
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "",
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : "",
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "",
+  ].filter(Boolean);
+
   const ALLOWED_ORIGINS = new Set(
-    (
-      process.env.ALLOWED_ORIGINS ||
-      "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
-    )
-      .split(",")
-      .map((origin) => origin.trim())
-      .filter(Boolean)
+    [
+      ...(
+        process.env.ALLOWED_ORIGINS ||
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
+      )
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+      ...dynamicVercelOrigins,
+    ]
   );
 
   const app = express();
-  const store = new GameStore(databasePath);
+  if (process.env.VERCEL === "1") {
+    app.set("trust proxy", 1);
+  }
+  const store = new GameStore(databasePath, { tursoClient, disableRemoteSync });
   const resolvedKbPath =
     knowledgeDatabasePath ?? (databasePath === ":memory:" ? ":memory:" : undefined);
   const knowledgeBase = new KnowledgeBase(resolvedKbPath);
+  const knowledgeSync = store.turso?.enabled
+    ? new TursoKnowledgeSync({
+        tursoClient: store.turso,
+        knowledgeBase,
+        onHydrateDiscoveryCache: importDiscoveryCache,
+        onHydrateProviderCooldowns: importProviderCooldowns,
+        exportDiscoveryCacheFn: exportDiscoveryCache,
+        exportProviderCooldownsFn: exportProviderCooldowns,
+      })
+    : null;
   const hybridEngine = new HybridEngine({
     knowledgeBase,
+    knowledgeSync,
     externalRetriever,
     proposeFn,
     callGeminiFn,
@@ -102,26 +136,68 @@ export function createMindPeekApp({
   });
 
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin || ALLOWED_ORIGINS.has(origin)) {
-          return callback(null, true);
-        }
-        return callback(new Error("Origin not allowed by CORS"));
-      },
+    cors((req, callback) => {
+      const origin = req.header("Origin");
+      const fwdHost = String(req.header("x-forwarded-host") || "").split(",")[0].trim();
+      const reqHost = fwdHost || req.header("Host");
+      const sameHostVercel =
+        process.env.VERCEL === "1" &&
+        reqHost &&
+        origin === `https://${reqHost}`;
+      if (!origin || ALLOWED_ORIGINS.has(origin) || sameHostVercel) {
+        return callback(null, { origin: true });
+      }
+      return callback(new Error("Origin not allowed by CORS"));
     })
   );
 
   app.use(express.json({ limit: "16kb" }));
 
-  app.get("/api/health", (_req, res) => {
-    res.json({
-      ok: true,
+  app.get("/api/health", async (req, res) => {
+    const probeRemote = req.query?.probe === "1";
+    const persistence = await store.checkPersistenceHealth({ probeRemote });
+    const degraded = process.env.VERCEL === "1" && !persistence.remoteHealthy;
+    res.status(degraded ? 503 : 200).json({
+      ok: !degraded,
       maxQuestions: MAX_QUESTIONS,
       providers: getProviderAvailability(),
+      providerHealth: getProviderHealthStatus(),
+      apiUsage: getApiUsageStats(),
       knowledgeEntities: knowledgeBase.getEntityCount(),
+      knowledgePersistence: knowledgeSync ? knowledgeSync.getStatus() : { enabled: false },
+      persistence,
     });
   });
+
+  async function ensureKnowledgeSyncedSafely() {
+    if (!knowledgeSync?.enabled) return;
+    try {
+      const changed = await knowledgeSync.ensureSynced();
+      if (changed) {
+        hybridEngine.refreshCalibrator();
+      }
+    } catch {
+      // Non-fatal knowledge hydration failure
+    }
+  }
+
+  async function syncRemoteSafely(fn) {
+    try {
+      await fn();
+    } catch (error) {
+      if (process.env.VERCEL === "1") {
+        const err = new Error(
+          "Persistent remote storage unavailable (check Turso configuration or token)."
+        );
+        err.statusCode = 503;
+        throw err;
+      }
+      console.warn(
+        "Remote Turso sync degraded to local SQLite:",
+        sanitizeText(error?.message, 120)
+      );
+    }
+  }
 
   async function resolveTurnForSession(session, req) {
     store.assertAiQuota(session);
@@ -144,6 +220,7 @@ export function createMindPeekApp({
         session.aiCallsUsed += 1;
       }
     } else {
+      await ensureKnowledgeSyncedSafely();
       turn = await hybridEngine.nextTurn(session);
       if (turn.engineState) {
         session.engineState = turn.engineState;
@@ -174,12 +251,11 @@ export function createMindPeekApp({
         won: false,
         reason: turn.reason || "uncertain_insufficient_evidence",
         topCandidate: turn.topCandidate || null,
-        confidence: turn.confidence || 0,
         questionsAsked,
         maxQuestions: session.maxQuestions,
         wrongGuesses: session.wrongGuesses,
         score: finalScore,
-        provider: turn.provider || "local:bayesian-kb",
+        provider: turn.provider || "local:bayesian-v3",
         fallbackUsed: Boolean(turn.fallbackUsed),
         ...diagField,
       };
@@ -194,7 +270,6 @@ export function createMindPeekApp({
         summary: turn.summary || media.summary || null,
         imageUrl: media.imageUrl,
         wikiUrl: media.wikiUrl,
-        confidence: turn.confidence,
         reaction: "eureka",
         provider: turn.provider,
         fallbackUsed: Boolean(turn.fallbackUsed),
@@ -203,7 +278,12 @@ export function createMindPeekApp({
       session.status = "awaiting_guess_confirm";
       session.currentQuestion = null;
       session.currentAttribute = null;
-      session.pendingGuess = pendingGuess;
+      session.pendingGuess = {
+        ...pendingGuess,
+        _internalConfidence: turn.confidence,
+        _internalRawConfidence: turn.rawConfidence ?? turn.confidence,
+        _internalIndependentClues: turn.independentSupportClusters || 0,
+      };
       session.turnsSinceLastGuess = 0;
       store.saveSession(session);
       return pendingGuess;
@@ -218,7 +298,6 @@ export function createMindPeekApp({
       type: "question",
       question: turn.question,
       attribute: turn.attribute || null,
-      confidence: turn.confidence,
       reaction: turn.reaction,
       provider: turn.provider,
       fallbackUsed: Boolean(turn.fallbackUsed),
@@ -249,6 +328,7 @@ export function createMindPeekApp({
     store.acquireLock(sessionId);
     try {
       const turn = await resolveTurnForSession(session, req);
+      await syncRemoteSafely(() => store.pushSessionToRemote(sessionId));
       return res.status(201).json({
         sessionId,
         sessionToken,
@@ -261,7 +341,10 @@ export function createMindPeekApp({
     } catch (error) {
       console.error("Game start error:", sanitizeText(error?.message, 160));
       return res.status(error?.statusCode || 502).json({
-        error: "Zeeckoo couldn't start the round. Please retry.",
+        error:
+          error?.statusCode === 503
+            ? error.message
+            : "Zeeckoo couldn't start the round. Please retry.",
       });
     } finally {
       store.releaseLock(sessionId);
@@ -278,6 +361,7 @@ export function createMindPeekApp({
 
     let session;
     try {
+      await syncRemoteSafely(() => store.syncSessionFromRemote(sessionId));
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -318,6 +402,7 @@ export function createMindPeekApp({
       session.turnsSinceLastGuess += 1;
 
       const turn = await resolveTurnForSession(session, req);
+      await syncRemoteSafely(() => store.pushSessionToRemote(sessionId));
       return res.json({
         questionNumber: Math.min(session.answers.length + 1, session.maxQuestions),
         questionsAsked: session.answers.length,
@@ -337,17 +422,21 @@ export function createMindPeekApp({
       }
       console.error("Game answer error:", sanitizeText(error?.message, 160));
       return res.status(error?.statusCode || 502).json({
-        error: "Zeeckoo couldn't process that answer right now. Please retry.",
+        error:
+          error?.statusCode === 503
+            ? error.message
+            : "Zeeckoo couldn't process that answer right now. Please retry.",
       });
     } finally {
       store.releaseLock(sessionId);
     }
   });
 
-  app.post("/api/game/undo", (req, res) => {
+  app.post("/api/game/undo", async (req, res) => {
     const { sessionId, sessionToken } = req.body || {};
     let session;
     try {
+      await syncRemoteSafely(() => store.syncSessionFromRemote(sessionId));
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -380,6 +469,11 @@ export function createMindPeekApp({
     session.wrongGuesses = prev.wrongGuesses;
     session.turnsSinceLastGuess = prev.turnsSinceLastGuess;
     store.saveSession(session);
+    try {
+      await syncRemoteSafely(() => store.pushSessionToRemote(sessionId));
+    } catch (error) {
+      return res.status(error?.statusCode || 503).json({ error: error.message });
+    }
 
     return res.json({
       type: "question",
@@ -401,6 +495,7 @@ export function createMindPeekApp({
 
     let session;
     try {
+      await syncRemoteSafely(() => store.syncSessionFromRemote(sessionId));
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -428,10 +523,19 @@ export function createMindPeekApp({
         session.status = "won";
         session.finalScore = finalScore;
         store.saveSession(session);
+        await syncRemoteSafely(() => store.pushSessionToRemote(sessionId));
 
-        // Non-blocking record of confirmed round
         if (!aiGenerateFn) {
-          hybridEngine
+          await ensureKnowledgeSyncedSafely();
+          hybridEngine.recordGuessOutcome({
+            session,
+            guess: session.pendingGuess.guess,
+            predictedConfidence: session.pendingGuess._internalConfidence,
+            rawConfidence: session.pendingGuess._internalRawConfidence,
+            independentClues: session.pendingGuess._internalIndependentClues,
+            correct: true,
+          });
+          await hybridEngine
             .recordRevealedOutcome({
               session,
               revealedAnswer: session.pendingGuess.guess,
@@ -440,6 +544,13 @@ export function createMindPeekApp({
             .catch(() => {});
         }
 
+        const {
+          _internalConfidence,
+          _internalRawConfidence,
+          _internalIndependentClues,
+          ...publicGuess
+        } = session.pendingGuess;
+
         return res.json({
           status: "won",
           won: true,
@@ -447,7 +558,18 @@ export function createMindPeekApp({
           maxQuestions: session.maxQuestions,
           wrongGuesses: session.wrongGuesses,
           score: finalScore,
-          guess: session.pendingGuess,
+          guess: publicGuess,
+        });
+      }
+
+      if (!aiGenerateFn) {
+        hybridEngine.recordGuessOutcome({
+          session,
+          guess: session.pendingGuess.guess,
+          predictedConfidence: session.pendingGuess._internalConfidence,
+          rawConfidence: session.pendingGuess._internalRawConfidence,
+          independentClues: session.pendingGuess._internalIndependentClues,
+          correct: false,
         });
       }
 
@@ -511,6 +633,7 @@ export function createMindPeekApp({
       }
 
       const turn = await resolveTurnForSession(session, req);
+      await syncRemoteSafely(() => store.pushSessionToRemote(sessionId));
       return res.json({
         status: session.status,
         questionNumber: Math.min(session.answers.length + 1, session.maxQuestions),
@@ -522,7 +645,10 @@ export function createMindPeekApp({
     } catch (error) {
       console.error("Guess confirmation error:", sanitizeText(error?.message, 160));
       return res.status(error?.statusCode || 502).json({
-        error: "Zeeckoo couldn't continue after that guess. Please retry.",
+        error:
+          error?.statusCode === 503
+            ? error.message
+            : "Zeeckoo couldn't continue after that guess. Please retry.",
       });
     } finally {
       store.releaseLock(sessionId);
@@ -538,6 +664,7 @@ export function createMindPeekApp({
 
     let session;
     try {
+      await syncRemoteSafely(() => store.syncSessionFromRemote(sessionId));
       session = store.getAuthorizedSession(sessionId, sessionToken);
     } catch (error) {
       return res.status(error?.statusCode || 401).json({ error: error.message });
@@ -551,9 +678,15 @@ export function createMindPeekApp({
 
     session.revealedAnswer = cleanReveal;
     store.saveSession(session);
+    try {
+      await syncRemoteSafely(() => store.pushSessionToRemote(sessionId));
+    } catch (error) {
+      return res.status(error?.statusCode || 503).json({ error: error.message });
+    }
 
     let learning = null;
     try {
+      await ensureKnowledgeSyncedSafely();
       learning = await hybridEngine.recordRevealedOutcome({
         session,
         revealedAnswer: cleanReveal,
@@ -570,23 +703,29 @@ export function createMindPeekApp({
     });
   });
 
-  app.get("/api/leaderboard", (_req, res) => {
+  app.get("/api/leaderboard", async (_req, res) => {
     try {
+      await syncRemoteSafely(() => store.syncLeaderboardFromRemote());
       res.json(store.getLeaderboard(20));
     } catch (error) {
       console.error("Leaderboard read error:", sanitizeText(error?.message, 160));
-      res.status(500).json({ error: "Unable to load leaderboard right now." });
+      res
+        .status(error?.statusCode || 500)
+        .json({ error: error?.statusCode === 503 ? error.message : "Unable to load leaderboard right now." });
     }
   });
 
-  app.post("/api/leaderboard", leaderboardWriteLimiter, (req, res) => {
+  app.post("/api/leaderboard", leaderboardWriteLimiter, async (req, res) => {
     const { sessionId, sessionToken, playerName } = req.body || {};
     try {
+      await syncRemoteSafely(() => store.syncSessionFromRemote(sessionId));
       const entry = store.recordLeaderboardFromSession({
         sessionId,
         sessionToken,
         playerName,
       });
+      const updatedSession = store.getAuthorizedSession(sessionId, sessionToken);
+      await syncRemoteSafely(() => store.pushResultToRemote(entry, updatedSession));
       const leaderboard = store.getLeaderboard(20);
       return res.status(201).json({ entry, leaderboard });
     } catch (error) {
@@ -618,7 +757,7 @@ export function createMindPeekApp({
     });
   }
 
-  return { app, store, knowledgeBase, hybridEngine };
+  return { app, store, knowledgeBase, hybridEngine, knowledgeSync };
 }
 
 const isMain =

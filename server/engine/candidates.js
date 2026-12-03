@@ -1,9 +1,9 @@
+import { mergeEntityRecords } from "../knowledge/externalRetriever.js";
 import { calculateEntityLogPrior } from "./prior.js";
 import {
-  classifyEvidenceMatch,
   DEFAULT_RELIABILITY,
-  getLogLikelihoodDelta,
   normalizeAnswer,
+  resolveCorrelationGroup,
   scoreEntityEvidence,
 } from "./probability.js";
 
@@ -13,6 +13,18 @@ function normalizeEntityKey(name) {
     .toLowerCase()
     .replace(/^(a|an|the)\s+/i, "")
     .replace(/[^a-z0-9]/g, "");
+}
+
+function getAllCanonicalKeys(entity) {
+  if (!entity) return [];
+  const keys = [];
+  const main = normalizeEntityKey(entity.label);
+  if (main) keys.push(main);
+  for (const alias of entity.aliases || []) {
+    const ak = normalizeEntityKey(alias);
+    if (ak && !keys.includes(ak)) keys.push(ak);
+  }
+  return keys;
 }
 
 export class CandidatePool {
@@ -26,12 +38,15 @@ export class CandidatePool {
     } = {}
   ) {
     this.candidates = new Map();
+    this.canonicalKeyToId = new Map();
     this.includeUnknownHypothesis = Boolean(includeUnknownHypothesis);
-    this.unknownLogWeight = Math.log(Math.max(unknownPriorWeight, 0.05));
+    this.baseUnknownLogWeight = Math.log(Math.max(unknownPriorWeight, 0.05));
+    this.unknownLogWeight = this.baseUnknownLogWeight;
     this.unknownProbability = 0;
     this.excludedIds = new Set(excludedIds);
     this.excludedKeys = new Set(excludedKeys.map(normalizeEntityKey).filter(Boolean));
     this.answersHistory = [];
+    this.impliedKnown = {};
 
     if (entities && typeof entities[Symbol.iterator] === "function") {
       this.addMany(entities);
@@ -41,11 +56,8 @@ export class CandidatePool {
   isExcluded(entity) {
     if (!entity) return true;
     if (this.excludedIds.has(entity.id)) return true;
-    const labelKey = normalizeEntityKey(entity.label);
-    if (labelKey && this.excludedKeys.has(labelKey)) return true;
-    for (const alias of entity.aliases || []) {
-      const ak = normalizeEntityKey(alias);
-      if (ak && this.excludedKeys.has(ak)) return true;
+    for (const key of getAllCanonicalKeys(entity)) {
+      if (this.excludedKeys.has(key)) return true;
     }
     return false;
   }
@@ -54,10 +66,13 @@ export class CandidatePool {
     if (!entityOrLabel) return;
     if (typeof entityOrLabel === "object") {
       if (entityOrLabel.id) this.excludedIds.add(entityOrLabel.id);
-      if (entityOrLabel.label) this.excludedKeys.add(normalizeEntityKey(entityOrLabel.label));
-      for (const alias of entityOrLabel.aliases || []) {
-        const ak = normalizeEntityKey(alias);
-        if (ak) this.excludedKeys.add(ak);
+      for (const key of getAllCanonicalKeys(entityOrLabel)) {
+        this.excludedKeys.add(key);
+        const mappedId = this.canonicalKeyToId.get(key);
+        if (mappedId) {
+          this.excludedIds.add(mappedId);
+          this.candidates.delete(mappedId);
+        }
       }
       this.candidates.delete(entityOrLabel.id);
     } else {
@@ -74,31 +89,103 @@ export class CandidatePool {
     this.normalize();
   }
 
+  _registerCanonicalKeys(entity) {
+    for (const key of getAllCanonicalKeys(entity)) {
+      this.canonicalKeyToId.set(key, entity.id);
+    }
+  }
+
+  _applyEvidenceSummary(record, summary) {
+    record.evidenceLog = summary.evidenceLog;
+    record.completenessAdjustment = summary.completenessAdjustment ?? 0;
+    record.rawLogWeight =
+      record.priorLog + summary.evidenceLog + (summary.completenessAdjustment ?? 0);
+    record.supportingClues = summary.supportingClues;
+    record.strongSupportingClues = summary.strongSupportingClues;
+    record.contradictingClues = summary.contradictingClues;
+    record.strongContradictions = summary.strongContradictions;
+    record.unknownClues = summary.unknownClues;
+    record.independentSupportClusters = summary.independentSupportClusters;
+    record.independentConflictClusters = summary.independentConflictClusters;
+    record.independentClues = summary.independentClues;
+    return record;
+  }
+
   _buildCandidateRecord(entity, explicitLogPrior = null) {
     const priorLog =
       explicitLogPrior !== null ? explicitLogPrior : calculateEntityLogPrior(entity);
-    const evidenceSummary = scoreEntityEvidence(
+    const summary = scoreEntityEvidence(
       entity,
       this.answersHistory,
-      DEFAULT_RELIABILITY
+      DEFAULT_RELIABILITY,
+      this.impliedKnown
     );
-    return {
-      entity,
-      priorLog,
-      evidenceLog: evidenceSummary.evidenceLog,
-      rawLogWeight: priorLog + evidenceSummary.evidenceLog,
-      supportingClues: evidenceSummary.supportingClues,
-      strongSupportingClues: evidenceSummary.strongSupportingClues,
-      contradictingClues: evidenceSummary.contradictingClues,
-      strongContradictions: evidenceSummary.strongContradictions,
-      unknownClues: evidenceSummary.unknownClues,
-      probability: 0,
-    };
+    return this._applyEvidenceSummary(
+      {
+        entity,
+        priorLog,
+        probability: 0,
+      },
+      summary
+    );
+  }
+
+  _recomputeAllEvidence() {
+    for (const record of this.candidates.values()) {
+      const summary = scoreEntityEvidence(
+        record.entity,
+        this.answersHistory,
+        DEFAULT_RELIABILITY,
+        this.impliedKnown
+      );
+      this._applyEvidenceSummary(record, summary);
+    }
+  }
+
+  setImpliedKnown(expandedKnown = {}, { recompute = true } = {}) {
+    this.impliedKnown = expandedKnown && typeof expandedKnown === "object" ? { ...expandedKnown } : {};
+    if (recompute) {
+      this._recomputeAllEvidence();
+      this.normalize();
+    }
   }
 
   add(entity, explicitWeight = null, { deferNormalize = false } = {}) {
     if (!entity || this.isExcluded(entity)) return null;
-    if (this.candidates.has(entity.id)) return this.candidates.get(entity.id);
+
+    // Global canonical deduplication across seed, Wikidata, Wikipedia, and LLM entries
+    let existingId = this.candidates.has(entity.id) ? entity.id : null;
+    if (!existingId) {
+      for (const key of getAllCanonicalKeys(entity)) {
+        const hitId = this.canonicalKeyToId.get(key);
+        if (hitId && this.candidates.has(hitId)) {
+          existingId = hitId;
+          break;
+        }
+      }
+    }
+
+    if (existingId) {
+      const existingRecord = this.candidates.get(existingId);
+      const mergedEntity = mergeEntityRecords(existingRecord.entity, entity);
+      if (this.isExcluded(mergedEntity)) {
+        this.excludeEntity(mergedEntity);
+        return null;
+      }
+      const rebuilt = this._buildCandidateRecord(
+        mergedEntity,
+        calculateEntityLogPrior(mergedEntity)
+      );
+      if (mergedEntity.id !== existingId) {
+        this.candidates.delete(existingId);
+      }
+      this.candidates.set(mergedEntity.id, rebuilt);
+      this._registerCanonicalKeys(mergedEntity);
+      if (!deferNormalize) {
+        this.normalize();
+      }
+      return rebuilt;
+    }
 
     const logPrior =
       typeof explicitWeight === "number" && Number.isFinite(explicitWeight) && explicitWeight > 0
@@ -107,6 +194,7 @@ export class CandidatePool {
 
     const record = this._buildCandidateRecord(entity, logPrior);
     this.candidates.set(entity.id, record);
+    this._registerCanonicalKeys(entity);
 
     if (!deferNormalize) {
       this.normalize();
@@ -144,53 +232,80 @@ export class CandidatePool {
       .slice(0, limit);
   }
 
-  applyEvidence(attribute, answer, reliability = DEFAULT_RELIABILITY) {
+  applyEvidence(
+    attribute,
+    answer,
+    reliability = DEFAULT_RELIABILITY,
+    { cluster = null } = {}
+  ) {
     const normalizedAnswer = normalizeAnswer(answer);
-    this.answersHistory.push({ attribute, answer: normalizedAnswer, reliability });
+    const resolvedCluster = cluster || resolveCorrelationGroup(attribute);
+    this.answersHistory.push({
+      attribute,
+      answer: normalizedAnswer,
+      reliability,
+      cluster: resolvedCluster,
+    });
 
-    for (const candidate of this.candidates.values()) {
-      const delta = getLogLikelihoodDelta({
-        entity: candidate.entity,
-        attribute,
-        answer: normalizedAnswer,
-        reliability,
-      });
-      candidate.evidenceLog += delta;
-      candidate.rawLogWeight = candidate.priorLog + candidate.evidenceLog;
-
-      const outcome = classifyEvidenceMatch(candidate.entity, attribute, normalizedAnswer);
-      if (outcome === "strong_support") {
-        candidate.supportingClues += 1;
-        candidate.strongSupportingClues += 1;
-      } else if (outcome === "soft_support") {
-        candidate.supportingClues += 0.5;
-      } else if (outcome === "strong_conflict") {
-        candidate.contradictingClues += 1;
-        candidate.strongContradictions += 1;
-      } else if (outcome === "soft_conflict") {
-        candidate.contradictingClues += 0.5;
-      } else if (normalizedAnswer !== "UNKNOWN") {
-        candidate.unknownClues += 1;
-      }
-    }
-
+    this._recomputeAllEvidence();
     this.normalize();
   }
 
   setIncludeUnknownHypothesis(enabled, unknownPriorWeight = null) {
     this.includeUnknownHypothesis = Boolean(enabled);
     if (unknownPriorWeight !== null) {
-      this.unknownLogWeight = Math.log(Math.max(unknownPriorWeight, 0.05));
+      this.baseUnknownLogWeight = Math.log(Math.max(unknownPriorWeight, 0.05));
+      this.unknownLogWeight = this.baseUnknownLogWeight;
     }
     this.normalize();
+  }
+
+  getUnknownAnswerStats() {
+    const total = this.answersHistory.length;
+    if (total === 0) {
+      return { total: 0, unknownCount: 0, unknownRate: 0, recentUnknownStreak: 0 };
+    }
+    let unknownCount = 0;
+    let recentUnknownStreak = 0;
+    for (let i = 0; i < total; i++) {
+      if (this.answersHistory[i].answer === "UNKNOWN") {
+        unknownCount++;
+      }
+    }
+    for (let i = total - 1; i >= 0; i--) {
+      if (this.answersHistory[i].answer === "UNKNOWN") {
+        recentUnknownStreak++;
+      } else {
+        break;
+      }
+    }
+    return {
+      total,
+      unknownCount,
+      unknownRate: unknownCount / total,
+      recentUnknownStreak,
+    };
+  }
+
+  getClusterUsage() {
+    const counts = {};
+    for (const item of this.answersHistory) {
+      if (item.answer === "UNKNOWN") continue;
+      const g = item.cluster || resolveCorrelationGroup(item.attribute);
+      counts[g] = (counts[g] || 0) + 1;
+    }
+    return counts;
   }
 
   normalize() {
     const candidates = this.getAll();
     if (candidates.length === 0) {
+      this.unknownLogWeight = this.baseUnknownLogWeight;
       this.unknownProbability = this.includeUnknownHypothesis ? 1 : 0;
       return;
     }
+
+    this.unknownLogWeight = this.baseUnknownLogWeight;
 
     let maxLog = candidates[0].rawLogWeight;
     for (const c of candidates) {

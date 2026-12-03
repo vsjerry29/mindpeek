@@ -23,7 +23,10 @@ lerna-debug.log*
 server/ai/training-data.json
 server/tests/sim-progress.json
 server/tests/last-simulation-report.json
+server/evaluation/*-report.json
+server/evaluation/*-progress.json
 server/data/
+.vercel
 
 node_modules
 dist

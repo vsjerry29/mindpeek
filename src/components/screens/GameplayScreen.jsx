@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ANSWER_OPTIONS, CATEGORIES, MAX_QUESTIONS } from "../../data/categories.js";
+import { ANSWER_OPTIONS, CATEGORIES } from "../../data/categories.js";
 import { DevDiagnosticsPanel } from "../DevDiagnosticsPanel.jsx";
 import { ZeeckooMascot } from "../ZeeckooMascot.jsx";
 
@@ -7,7 +7,6 @@ export function GameplayScreen({
   category,
   question,
   questionNumber,
-  maxQuestions = MAX_QUESTIONS,
   loading,
   error,
   mascotMood,
@@ -18,10 +17,10 @@ export function GameplayScreen({
 }) {
   const categoryLabel =
     CATEGORIES.find((c) => c.id === category)?.label || "Anything";
-  const effectiveMax = Math.max(Number(maxQuestions) || MAX_QUESTIONS, questionNumber);
+  // Gentle asymptotic visual indicator without implying a 20-question or 80-question limit
   const progressPercent = Math.min(
-    100,
-    Math.round((questionNumber / effectiveMax) * 100)
+    94,
+    Math.max(6, Math.round((1 - Math.exp(-Math.max(questionNumber, 1) / 14)) * 94))
   );
 
   useEffect(() => {
@@ -137,16 +136,15 @@ export function GameplayScreen({
       <div className="gameplay-progress-bar-wrap">
         <div className="progress-meta">
           <span className="progress-counter">
-            Question {questionNumber} / {effectiveMax}
+            Question {questionNumber}
           </span>
         </div>
         <div
           className="progress-track"
           role="progressbar"
           aria-valuemin={1}
-          aria-valuemax={effectiveMax}
           aria-valuenow={questionNumber}
-          aria-label={`Question ${questionNumber} of ${effectiveMax}`}
+          aria-label={`Question ${questionNumber}`}
         >
           <div
             className="progress-fill"

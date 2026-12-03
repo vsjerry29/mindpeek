@@ -1,0 +1,1154 @@
+{
+  "startedAt": "2026-12-02T19:33:54.425Z",
+  "initialKbStats": {
+    "entities": 69,
+    "quarantinedEntities": 0,
+    "completedGames": 0,
+    "provisionalClaims": 0
+  },
+  "games": [
+    {
+      "target": "Lorne Malvo",
+      "category": "characters",
+      "outcome": "uncertain",
+      "correct": false,
+      "actualGuess": null,
+      "questionsRequired": 24,
+      "wrongGuesses": [],
+      "wrongGuessCount": 0,
+      "aiCallsConsumedByEngine": 8,
+      "providerCounts": {
+        "local:bayesian-v3": 17,
+        "groq:openai/gpt-oss-120b": 8
+      },
+      "avgHttpLatencyMs": 1198,
+      "maxHttpLatencyMs": 5636,
+      "totalDurationMs": 44507,
+      "questionIssues": [
+        {
+          "questionNumber": 2,
+          "question": "Is your character male?",
+          "simplicityIssues": [],
+          "duplicateOrLogicIssue": "Trait 'male' is excluded by category or prior hierarchy"
+        }
+      ],
+      "haltReason": null,
+      "transcript": [
+        {
+          "turn": 1,
+          "questionNumber": 1,
+          "kind": "question",
+          "question": "Is your character a real person?",
+          "attribute": "human",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 52,
+          "topCandidates": [
+            {
+              "id": "seed_char_einstein",
+              "label": "Albert Einstein",
+              "probability": 0.06216555767530593,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_messi",
+              "label": "Lionel Messi",
+              "probability": 0.06216555767530593,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_ronaldo",
+              "label": "Cristiano Ronaldo",
+              "probability": 0.06216555767530593,
+              "supportingClues": 0,
+              "independentSupportClusters": 0,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.149,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 2,
+          "questionNumber": 2,
+          "kind": "question",
+          "question": "Is your character male?",
+          "attribute": "male",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "Yes",
+          "latencyMs": 30,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.16147286100393618,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.16104872966171196,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.15723154758169397,
+              "supportingClues": 1,
+              "independentSupportClusters": 1,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.216,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 3,
+          "questionNumber": 3,
+          "kind": "question",
+          "question": "Is it from North America?",
+          "attribute": "origin_north_america",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "Yes",
+          "latencyMs": 28,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.18411134829450929,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.18362775375865126,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.17927540293592925,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.138,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 4,
+          "questionNumber": 4,
+          "kind": "question",
+          "question": "Is it from India?",
+          "attribute": "origin_india",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 26,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.2501656110203629,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.249508515606801,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.13593451835086137,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.104,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 5,
+          "questionNumber": 5,
+          "kind": "question",
+          "question": "Is it from the United States?",
+          "attribute": "origin_us",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "Yes",
+          "latencyMs": 28,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.24078380511430283,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.24015135234289564,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.1536021760512551,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.118,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 6,
+          "questionNumber": 6,
+          "kind": "question",
+          "question": "Is it from France?",
+          "attribute": "origin_france",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 28,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.23555848040863275,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.23493975269273765,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.15852271048419742,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "stagnant_branch_geography_origin"
+          ],
+          "unknownEntityProbability": 0.122,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 7,
+          "questionNumber": 7,
+          "kind": "question",
+          "question": "Is it from the UK?",
+          "attribute": "origin_uk",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 26,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.23308773098864655,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.23247549304608722,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.16111036624252548,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "stagnant_branch_geography_origin"
+          ],
+          "unknownEntityProbability": 0.124,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 8,
+          "questionNumber": 8,
+          "kind": "question",
+          "question": "Is it from Japan?",
+          "attribute": "origin_japan",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 27,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.2315481296546352,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.23093993569306578,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.1626342993928283,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "stagnant_branch_geography_origin"
+          ],
+          "unknownEntityProbability": 0.125,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 9,
+          "questionNumber": 9,
+          "kind": "question",
+          "question": "Is it from South Korea?",
+          "attribute": "origin_korea",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 27,
+          "topCandidates": [
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.2305153664564708,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.22990988519373332,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_naruto",
+              "label": "Naruto Uzumaki",
+              "probability": 0.16364972402733943,
+              "supportingClues": 2,
+              "independentSupportClusters": 2,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "stagnant_branch_geography_origin"
+          ],
+          "unknownEntityProbability": 0.126,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 10,
+          "questionNumber": 10,
+          "kind": "question",
+          "question": "Is he a cartoon animal?",
+          "attribute": "dyn_9_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: {\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https:"
+          ],
+          "answer": "No",
+          "latencyMs": 5623,
+          "topCandidates": [
+            {
+              "id": "wd_Q1986193",
+              "label": "Buzz Lightyear",
+              "probability": 0.177319619642264,
+              "supportingClues": 4,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.14061650949560145,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.14024716031493759,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 4,
+          "selfCorrectionSignals": [
+            "stagnant_branch_geography_origin",
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.077,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 11,
+          "questionNumber": 11,
+          "kind": "question",
+          "question": "Is he a toy?",
+          "attribute": "dyn_9_1",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 41,
+          "topCandidates": [
+            {
+              "id": "wd_Q1986193",
+              "label": "Buzz Lightyear",
+              "probability": 0.2758267958547054,
+              "supportingClues": 5,
+              "independentSupportClusters": 4,
+              "contradictingClues": 0
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.15296807684079453,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.12266850356794584,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.067,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 12,
+          "questionNumber": 12,
+          "kind": "question",
+          "question": "Does he live under the sea?",
+          "attribute": "dyn_9_2",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 39,
+          "topCandidates": [
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.29136792987686466,
+              "supportingClues": 4,
+              "independentSupportClusters": 4,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.1310361425210925,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.130691957531356,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.072,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 13,
+          "questionNumber": 13,
+          "kind": "question",
+          "question": "Is he a space hero?",
+          "attribute": "dyn_9_3",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 38,
+          "topCandidates": [
+            {
+              "id": "wd_Q1986193",
+              "label": "Buzz Lightyear",
+              "probability": 0.164545457933713,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.1443552308627447,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.14397606140081626,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.079,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 14,
+          "questionNumber": 14,
+          "kind": "question",
+          "question": "Is he a bird?",
+          "attribute": "dyn_13_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: models temporarily in rate-limit cooldown"
+          ],
+          "answer": "No",
+          "latencyMs": 3860,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.1654802654483779,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.15345936882003414,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.13614220272399924,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 5,
+          "selfCorrectionSignals": [
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.075,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 15,
+          "questionNumber": 15,
+          "kind": "question",
+          "question": "Is he a robot?",
+          "attribute": "dyn_14_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: models temporarily in rate-limit cooldown"
+          ],
+          "answer": "No",
+          "latencyMs": 3276,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.16122379831525957,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.14951210200920512,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.13264036635846713,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 4,
+          "selfCorrectionSignals": [
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.073,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 16,
+          "questionNumber": 16,
+          "kind": "question",
+          "question": "Is he from a TV show?",
+          "attribute": "dyn_14_1",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "Yes",
+          "latencyMs": 44,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.16319328709070424,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.15133852223858388,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.1342606836778932,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.074,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 17,
+          "questionNumber": 17,
+          "kind": "question",
+          "question": "Is it from Sri Lanka?",
+          "attribute": "origin_sri_lanka",
+          "source": "kb_v3_lookahead",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 45,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.16277369608441658,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.15094941136295772,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.13391548212963367,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.074,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 18,
+          "questionNumber": 18,
+          "kind": "question",
+          "question": "Is it from Singapore?",
+          "attribute": "origin_singapore",
+          "source": "kb_v3_lookahead",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: models temporarily in rate-limit cooldown"
+          ],
+          "answer": "No",
+          "latencyMs": 3343,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.16017057400209703,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.15023249527809607,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.13251807086056877,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 2,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.073,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 19,
+          "questionNumber": 19,
+          "kind": "question",
+          "question": "Is he a sponge?",
+          "attribute": "dyn_18_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: models temporarily in rate-limit cooldown"
+          ],
+          "answer": "No",
+          "latencyMs": 3035,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.1571904306904031,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.14874581969324244,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.13062333650092492,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 4,
+          "selfCorrectionSignals": [
+            "stagnant_probability_distribution"
+          ],
+          "unknownEntityProbability": 0.073,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 20,
+          "questionNumber": 20,
+          "kind": "question",
+          "question": "Is he a starfish?",
+          "attribute": "dyn_18_1",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 54,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.1742424271278721,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.14479333819174717,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.14441301797886075,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [],
+          "unknownEntityProbability": 0.08,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 21,
+          "questionNumber": 21,
+          "kind": "question",
+          "question": "Is he an octopus?",
+          "attribute": "dyn_18_2",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 56,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.16011440962658902,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.13305312744192238,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.13270364455558337,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.074,
+          "simpleValid": true,
+          "wordCount": 4
+        },
+        {
+          "turn": 22,
+          "questionNumber": 22,
+          "kind": "question",
+          "question": "Is he a tiny villain?",
+          "attribute": "dyn_18_3",
+          "source": "llm_buffered_v3",
+          "provider": "local:bayesian-v3",
+          "providerErrors": [],
+          "answer": "No",
+          "latencyMs": 54,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.14993734678997303,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.12459611197565261,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            },
+            {
+              "id": "seed_char_batman",
+              "label": "Batman",
+              "probability": 0.12426884263838071,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": false,
+          "discoveryAdded": 0,
+          "selfCorrectionSignals": [
+            "stagnant_probability_distribution",
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.069,
+          "simpleValid": true,
+          "wordCount": 5
+        },
+        {
+          "turn": 23,
+          "questionNumber": 23,
+          "kind": "question",
+          "question": "Is the character from the 1970s?",
+          "attribute": "dyn_22_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: models temporarily in rate-limit cooldown"
+          ],
+          "answer": "No",
+          "latencyMs": 3517,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.14373950851787348,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.13601751024466302,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.11944578373595653,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 5,
+          "selfCorrectionSignals": [
+            "stagnant_probability_distribution",
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.066,
+          "simpleValid": true,
+          "wordCount": 6
+        },
+        {
+          "turn": 24,
+          "questionNumber": 24,
+          "kind": "question",
+          "question": "Is he an alien?",
+          "attribute": "dyn_23_0",
+          "source": "llm_hybrid_v3",
+          "provider": "groq:openai/gpt-oss-120b",
+          "providerErrors": [
+            "gemini: models temporarily in rate-limit cooldown"
+          ],
+          "answer": "No",
+          "latencyMs": 3213,
+          "topCandidates": [
+            {
+              "id": "wd_Q11934",
+              "label": "Mickey Mouse",
+              "probability": 0.1399150690615754,
+              "supportingClues": 6,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "wd_Q935079",
+              "label": "SpongeBob SquarePants",
+              "probability": 0.1323985279739505,
+              "supportingClues": 5,
+              "independentSupportClusters": 5,
+              "contradictingClues": 1
+            },
+            {
+              "id": "seed_char_spiderman",
+              "label": "Spider-Man",
+              "probability": 0.11626772105215769,
+              "supportingClues": 3,
+              "independentSupportClusters": 3,
+              "contradictingClues": 0
+            }
+          ],
+          "discoveryTriggered": true,
+          "discoveryAdded": 5,
+          "selfCorrectionSignals": [
+            "stagnant_probability_distribution",
+            "unproductive_negative_questioning"
+          ],
+          "unknownEntityProbability": 0.065,
+          "simpleValid": true,
+          "wordCount": 4
+        }
+      ],
+      "playerApiRequests": 24,
+      "playerErrors": [],
+      "completedAt": "2026-12-02T19:34:38.947Z"
+    }
+  ],
+  "stoppedEarlyReason": "Game 1 (Lorne Malvo) ended with outcome=uncertain; per test protocol, remaining unseen targets were not started.",
+  "finalKbStats": {
+    "entities": 74,
+    "quarantinedEntities": 0,
+    "completedGames": 1,
+    "provisionalClaims": 24
+  },
+  "quarantinedDuringRun": [],
+  "finishedAt": "2026-12-02T19:34:38.948Z"
+}

@@ -7,6 +7,7 @@ function clamp(value, min, max) {
  * Popularity only provides a gentle tie-breaking tilt (+35% max) so a single
  * affirmative evidence clue (+0.63 log) outweighs any fame gap and regional/lesser-known
  * entities remain fully competitive.
+ * Unknown or provisional entries retain a slightly wider safety margin against overconfidence.
  */
 export function calculateEntityPrior(entity) {
   const metadata = entity?.metadata || {};
@@ -15,7 +16,14 @@ export function calculateEntityPrior(entity) {
 
   const sourceConfidence = clamp(Number(metadata.sourceConfidence ?? 1), 0, 1);
   const trustLevel = metadata.trustLevel || "trusted";
-  const trustFactor = trustLevel === "provisional" ? 0.72 : 1.0;
+  const verificationStatus = metadata.verificationStatus || trustLevel;
+
+  let trustFactor = 1.0;
+  if (verificationStatus === "player_submitted") {
+    trustFactor = 0.62;
+  } else if (verificationStatus === "provisional" || trustLevel === "provisional") {
+    trustFactor = 0.74;
+  }
 
   const prior =
     (1 + popularityScore * 0.35) *

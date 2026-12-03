@@ -1,23 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { LearningStore } from "./learningStore.js";
+import { normalizeKey } from "./normalizer.js";
+import {
+  inferCategoryFromEntity,
+  runKnowledgeStorageMigrations,
+  safeDeserializeEntityRow,
+  validateStoredEntity,
+} from "./migration.js";
 
-const DEFAULT_KNOWLEDGE_DB_PATH = path.resolve("server/data/knowledge.db");
-
-function inferCategoryFromEntity(entity) {
-  if (entity.category) return entity.category;
-  const types = new Set(entity.types || []);
-  const attrs = entity.attributes || {};
-  if (types.has("animal") || attrs.animal) return "animals";
-  if (types.has("food") || attrs.food || attrs.cuisine || attrs.dish) return "food";
-  if (types.has("place") || attrs.place || attrs.country || attrs.landmark) return "places";
-  if (types.has("work") || attrs.movie || attrs.tv_series) return "movies";
-  if (types.has("organization") || attrs.brand) return "brands";
-  if (types.has("object") || attrs.physical_object) return "objects";
-  if (types.has("human") || types.has("fictional_character") || attrs.human || attrs.fictional) {
-    return "characters";
+function resolveDefaultKnowledgeDbPath() {
+  if (process.env.VERCEL === "1" || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return ":memory:";
   }
-  return "anything";
+  return path.resolve("server/data/knowledge.db");
 }
 
 function normalizeClaimKey(text) {
@@ -30,11 +27,13 @@ function normalizeClaimKey(text) {
 }
 
 export class KnowledgeStorage {
-  constructor(databasePath = DEFAULT_KNOWLEDGE_DB_PATH) {
-    if (databasePath !== ":memory:") {
-      fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  constructor(databasePath = resolveDefaultKnowledgeDbPath(), { autoMigrate = true } = {}) {
+    const safePath = databasePath || resolveDefaultKnowledgeDbPath();
+    this.databasePath = safePath;
+    if (safePath !== ":memory:") {
+      fs.mkdirSync(path.dirname(safePath), { recursive: true });
     }
-    this.database = new DatabaseSync(databasePath);
+    this.database = new DatabaseSync(safePath);
 
     this.database.exec(`
       PRAGMA journal_mode = WAL;
@@ -53,9 +52,6 @@ export class KnowledgeStorage {
         metadata TEXT NOT NULL,
         updated_at TEXT NOT NULL DEFAULT ''
       );
-
-      CREATE INDEX IF NOT EXISTS idx_entities_category_pop
-      ON entities (category, popularity DESC);
 
       CREATE INDEX IF NOT EXISTS idx_entities_label_lower
       ON entities (lower(label));
@@ -137,10 +133,29 @@ export class KnowledgeStorage {
 
       CREATE INDEX IF NOT EXISTS idx_provisional_entity
       ON provisional_claims (entity_key, promoted);
+
+      CREATE TABLE IF NOT EXISTS quarantined_entities (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        category TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        entity_json TEXT NOT NULL,
+        quarantined_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        name TEXT PRIMARY KEY,
+        applied_at TEXT NOT NULL,
+        details_json TEXT NOT NULL
+      );
     `);
 
     this.migrateExistingSchema();
     this.prepareStatements();
+    this.learning = new LearningStore(this.database);
+    if (autoMigrate) {
+      this.lastMigrationSummary = runKnowledgeStorageMigrations(this, { backup: true });
+    }
   }
 
   migrateExistingSchema() {
@@ -416,26 +431,44 @@ export class KnowledgeStorage {
     }
   }
 
-  getEntity(id) {
-    const row = this.getEntityStatement.get(id);
-    return row ? this.deserializeEntity(row) : null;
+  _filterValidEntities(rows, { category = null, limit = 500, includeInvalid = false, query = null } = {}) {
+    const out = [];
+    const seenCanonical = new Set();
+    const targetCat = category && category !== "anything" ? category : null;
+
+    for (const row of rows) {
+      const entity = this.deserializeEntity(row, { category: targetCat, includeInvalid, query });
+      if (!entity) continue;
+      if (!includeInvalid) {
+        const key = `${entity.category || "anything"}::${normalizeKey(entity.label)}`;
+        if (seenCanonical.has(key)) continue;
+        seenCanonical.add(key);
+      }
+      out.push(entity);
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
-  getBoundedEntities({ category = null, limit = 250, offset = 0 } = {}) {
+  getEntity(id, { category = null, includeInvalid = false } = {}) {
+    const row = this.getEntityStatement.get(id);
+    return row ? this.deserializeEntity(row, { category, includeInvalid }) : null;
+  }
+
+  getBoundedEntities({ category = null, limit = 250, offset = 0, includeInvalid = false } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 250, 1), 2000);
     const safeOffset = Math.max(Number(offset) || 0, 0);
-    if (category && category !== "anything") {
-      return this.getByCategoryBoundedStatement
-        .all(category, safeLimit, safeOffset)
-        .map((row) => this.deserializeEntity(row));
-    }
-    return this.getAllBoundedStatement
-      .all(safeLimit, safeOffset)
-      .map((row) => this.deserializeEntity(row));
+    const fetchLimit = includeInvalid ? safeLimit : Math.min(safeLimit * 2 + 20, 4000);
+    const rows =
+      category && category !== "anything"
+        ? this.getByCategoryBoundedStatement.all(category, fetchLimit, safeOffset)
+        : this.getAllBoundedStatement.all(fetchLimit, safeOffset);
+
+    return this._filterValidEntities(rows, { category, limit: safeLimit, includeInvalid });
   }
 
-  getAllEntities(limit = 5000) {
-    return this.getBoundedEntities({ limit });
+  getAllEntities(limit = 5000, options = {}) {
+    return this.getBoundedEntities({ limit, ...options });
   }
 
   getEntityIds(limit = 5000) {
@@ -449,10 +482,14 @@ export class KnowledgeStorage {
     return Number(this.countStatement.get()?.count || 0);
   }
 
-  getByAttribute(attribute, value, limit = 500) {
-    return this.attributeStatement
-      .all(attribute, String(value).toLowerCase(), Math.min(limit, 5000))
-      .map((row) => this.deserializeEntity(row));
+  getByAttribute(attribute, value, limit = 500, { category = null, includeInvalid = false } = {}) {
+    const safeLimit = Math.min(Number(limit) || 500, 5000);
+    const rows = this.attributeStatement.all(
+      attribute,
+      String(value).toLowerCase(),
+      includeInvalid ? safeLimit : Math.min(safeLimit * 2 + 20, 5000)
+    );
+    return this._filterValidEntities(rows, { category, limit: safeLimit, includeInvalid });
   }
 
   getIdsByAttribute(attribute, value, limit = 1000) {
@@ -461,10 +498,13 @@ export class KnowledgeStorage {
       .map((row) => row.entity_id);
   }
 
-  getByType(type, limit = 500) {
-    return this.typeStatement
-      .all(type, Math.min(limit, 5000))
-      .map((row) => this.deserializeEntity(row));
+  getByType(type, limit = 500, { category = null, includeInvalid = false } = {}) {
+    const safeLimit = Math.min(Number(limit) || 500, 5000);
+    const rows = this.typeStatement.all(
+      type,
+      includeInvalid ? safeLimit : Math.min(safeLimit * 2 + 20, 5000)
+    );
+    return this._filterValidEntities(rows, { category, limit: safeLimit, includeInvalid });
   }
 
   getIdsByType(type, limit = 1000) {
@@ -473,14 +513,26 @@ export class KnowledgeStorage {
       .map((row) => row.entity_id);
   }
 
-  searchAlias(alias, limit = 25) {
+  searchAlias(alias, limit = 25, { category = null, includeInvalid = false } = {}) {
     const q = String(alias || "").toLowerCase().trim();
     if (!q) return [];
-    const exact = this.aliasStatement.all(q, q, limit).map((r) => this.deserializeEntity(r));
+    const safeLimit = Math.min(Math.max(Number(limit) || 25, 1), 200);
+    const fetchLimit = includeInvalid ? safeLimit : Math.min(safeLimit * 3 + 10, 200);
+    const exactRows = this.aliasStatement.all(q, q, fetchLimit);
+    const exact = this._filterValidEntities(exactRows, {
+      category,
+      limit: safeLimit,
+      includeInvalid,
+      query: q,
+    });
     if (exact.length > 0) return exact;
-    return this.searchPrefixStatement
-      .all(`%${q}%`, `%${q}%`, limit)
-      .map((r) => this.deserializeEntity(r));
+    const prefixRows = this.searchPrefixStatement.all(`%${q}%`, `%${q}%`, fetchLimit);
+    return this._filterValidEntities(prefixRows, {
+      category,
+      limit: safeLimit,
+      includeInvalid,
+      query: q.includes(" ") ? q : null,
+    });
   }
 
   queryCandidates({
@@ -489,8 +541,10 @@ export class KnowledgeStorage {
     negativeAttrs = [],
     excludeIds = [],
     limit = 200,
+    includeInvalid = false,
   } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
+    const targetCat = category && category !== "anything" ? category : null;
     const excludeSet = new Set(excludeIds);
     const scoreById = new Map();
 
@@ -519,30 +573,38 @@ export class KnowledgeStorage {
 
     const rankedIds = [...scoreById.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, safeLimit * 2)
+      .slice(0, safeLimit * 3)
       .map(([id]) => id);
 
     const out = [];
-    const seen = new Set();
+    const seenIds = new Set();
+    const seenCanonical = new Set();
 
     for (const id of rankedIds) {
-      const ent = this.getEntity(id);
+      const ent = this.getEntity(id, { category: targetCat, includeInvalid });
       if (!ent || excludeSet.has(ent.id)) continue;
-      if (category && category !== "anything" && ent.category !== category) continue;
+      if (targetCat && ent.category !== targetCat) continue;
+      const canonKey = `${ent.category || "anything"}::${normalizeKey(ent.label)}`;
+      if (!includeInvalid && seenCanonical.has(canonKey)) continue;
       out.push(ent);
-      seen.add(ent.id);
+      seenIds.add(ent.id);
+      seenCanonical.add(canonKey);
       if (out.length >= safeLimit) return out;
     }
 
     if (out.length < safeLimit) {
       const fill = this.getBoundedEntities({
-        category: category && category !== "anything" ? category : null,
-        limit: safeLimit - out.length + excludeSet.size + seen.size,
+        category: targetCat,
+        limit: safeLimit - out.length + excludeSet.size + seenIds.size + 10,
+        includeInvalid,
       });
       for (const ent of fill) {
-        if (seen.has(ent.id) || excludeSet.has(ent.id)) continue;
+        if (seenIds.has(ent.id) || excludeSet.has(ent.id)) continue;
+        const canonKey = `${ent.category || "anything"}::${normalizeKey(ent.label)}`;
+        if (!includeInvalid && seenCanonical.has(canonKey)) continue;
         out.push(ent);
-        seen.add(ent.id);
+        seenIds.add(ent.id);
+        seenCanonical.add(canonKey);
         if (out.length >= safeLimit) break;
       }
     }
@@ -598,8 +660,12 @@ export class KnowledgeStorage {
       const netSupport = Math.abs(posVotes - negVotes);
       const distinctSessions = sessions.length;
 
-      // Require >= 2 independent sessions with clear net consensus before promoting
-      const canPromote = distinctSessions >= 2 && netSupport >= 2;
+      // Require >= 2 independent sessions with clear net consensus before marking claim corroborated
+      const canCorroborateClaim = distinctSessions >= 2 && netSupport >= 2;
+      const canModifyEntityAttribute =
+        Boolean(targetEntityId) &&
+        ((won && distinctSessions >= 2 && netSupport >= 2) ||
+          (distinctSessions >= 3 && netSupport >= 3));
       const consensusBool = posVotes > negVotes;
 
       this.upsertClaimStmt.run(
@@ -613,21 +679,29 @@ export class KnowledgeStorage {
         posVotes,
         negVotes,
         JSON.stringify(sessions.slice(-25)),
-        canPromote ? 1 : Number(existing?.promoted || 0),
+        canCorroborateClaim ? 1 : Number(existing?.promoted || 0),
         nowIso
       );
 
-      if (canPromote && targetEntityId) {
+      if (canModifyEntityAttribute) {
         const entity = this.getEntity(targetEntityId);
         if (entity && item.attribute) {
-          entity.attributes[item.attribute] = consensusBool;
-          entity.metadata = {
-            ...entity.metadata,
-            trustLevel:
-              entity.metadata?.trustLevel === "trusted" ? "trusted" : "verified_external",
-          };
-          this.saveEntity(entity);
-          promotedAttributes.push({ attribute: item.attribute, value: consensusBool });
+          const existingVal = entity.attributes?.[item.attribute];
+          const isCuratedTrust =
+            entity.metadata?.trustLevel === "trusted" ||
+            entity.metadata?.trustLevel === "verified_external";
+          // Never overwrite an established curated boolean attribute on weak/unverified crowd noise
+          if (typeof existingVal !== "boolean" || existingVal === consensusBool || (!isCuratedTrust && netSupport >= 4)) {
+            entity.attributes[item.attribute] = consensusBool;
+            // Preserve existing trust level; unverified player claims never self-upgrade to verified_external
+            entity.metadata = {
+              ...entity.metadata,
+              trustLevel: entity.metadata?.trustLevel || "provisional",
+              hasLearnedFacts: true,
+            };
+            this.saveEntity(entity);
+            promotedAttributes.push({ attribute: item.attribute, value: consensusBool });
+          }
         }
       }
     }
@@ -653,22 +727,117 @@ export class KnowledgeStorage {
     }));
   }
 
-  deserializeEntity(row) {
-    return {
-      id: row.id,
-      label: row.label,
-      category: row.category || "anything",
-      aliases: JSON.parse(row.aliases),
-      types: JSON.parse(row.types),
-      attributes: JSON.parse(row.attributes),
-      relationships: JSON.parse(row.relationships),
-      metadata: JSON.parse(row.metadata),
-    };
+  getProvisionalClaimRowsForEntity(targetName) {
+    const key = normalizeClaimKey(targetName);
+    if (!key) return [];
+    return this.getProvisionalClaimsStmt.all(key);
+  }
+
+  mergeProvisionalClaims(remoteRows = []) {
+    if (!Array.isArray(remoteRows) || remoteRows.length === 0) return 0;
+    let mergedCount = 0;
+    this.database.exec("BEGIN");
+    try {
+      for (const row of remoteRows) {
+        if (!row?.claim_key || !row?.entity_key || !row?.attribute) continue;
+        const existing = this.getClaimStmt.get(row.claim_key);
+        const remoteSessions = Array.isArray(row.sessions_json)
+          ? row.sessions_json
+          : JSON.parse(row.sessions_json || "[]");
+        const localSessions = existing ? JSON.parse(existing.sessions_json || "[]") : [];
+        const combinedSessions = [...new Set([...localSessions, ...remoteSessions])].slice(-25);
+
+        const posVotes = existing
+          ? Math.max(Number(existing.positive_votes || 0), Number(row.positive_votes || 0))
+          : Number(row.positive_votes || 0);
+        const negVotes = existing
+          ? Math.max(Number(existing.negative_votes || 0), Number(row.negative_votes || 0))
+          : Number(row.negative_votes || 0);
+        const netSupport = Math.abs(posVotes - negVotes);
+        const promoted =
+          Number(existing?.promoted || 0) ||
+          Number(row.promoted || 0) ||
+          (combinedSessions.length >= 2 && netSupport >= 2 ? 1 : 0);
+
+        this.upsertClaimStmt.run(
+          row.claim_key,
+          row.entity_key,
+          row.entity_label || existing?.entity_label || row.entity_key,
+          row.category || existing?.category || "anything",
+          row.attribute,
+          posVotes >= negVotes ? "true" : "false",
+          row.question_text || existing?.question_text || row.attribute,
+          posVotes,
+          negVotes,
+          JSON.stringify(combinedSessions),
+          promoted ? 1 : 0,
+          row.updated_at || existing?.updated_at || new Date().toISOString()
+        );
+        mergedCount++;
+      }
+      this.database.exec("COMMIT");
+      return mergedCount;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  getLearnedEntities(limit = 250) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 250, 1), 1000);
+    const rows = this.database
+      .prepare(
+        "SELECT * FROM entities WHERE id NOT LIKE 'seed_%' OR metadata LIKE '%\"hasLearnedFacts\":true%' ORDER BY updated_at DESC LIMIT ?"
+      )
+      .all(safeLimit);
+    return this._filterValidEntities(rows, { limit: safeLimit, includeInvalid: false });
+  }
+
+  deserializeEntity(row, { category = null, includeInvalid = false, query = null } = {}) {
+    const parsed = safeDeserializeEntityRow(row);
+    if (!parsed.valid) return null;
+    if (!includeInvalid) {
+      const check = validateStoredEntity(parsed.entity, category, { query });
+      if (!check.valid) return null;
+    }
+    return parsed.entity;
+  }
+
+  getQuarantinedEntities(limit = 200) {
+    return this.database
+      .prepare("SELECT id, label, category, reason, entity_json, quarantined_at FROM quarantined_entities ORDER BY quarantined_at DESC LIMIT ?")
+      .all(Math.min(Math.max(Number(limit) || 200, 1), 2000))
+      .map((row) => ({
+        id: row.id,
+        label: row.label,
+        category: row.category,
+        reason: row.reason,
+        quarantinedAt: row.quarantined_at,
+      }));
+  }
+
+  getMigrationStatus() {
+    return this.database
+      .prepare("SELECT name, applied_at, details_json FROM schema_migrations ORDER BY applied_at DESC")
+      .all()
+      .map((row) => ({
+        name: row.name,
+        appliedAt: row.applied_at,
+        details: JSON.parse(row.details_json || "{}"),
+      }));
+  }
+
+  runMigrations(options = {}) {
+    return runKnowledgeStorageMigrations(this, options);
   }
 
   stats() {
+    const quarantinedCount = Number(
+      this.database.prepare("SELECT COUNT(*) AS count FROM quarantined_entities").get()?.count || 0
+    );
     return {
       entities: this.getEntityCount(),
+      quarantinedEntities: quarantinedCount,
       completedGames: Number(this.completedCountStmt.get()?.count || 0),
       provisionalClaims: Number(this.provisionalCountStmt.get()?.count || 0),
     };
