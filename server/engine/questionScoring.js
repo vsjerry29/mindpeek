@@ -9,6 +9,7 @@ import {
   isRedundant,
   propagateImplications,
 } from "./questionGraph.js";
+import { getGeographyLevel } from "./questionRegistry.js";
 import { getTruthValue, resolveCorrelationGroup } from "./probability.js";
 
 const DEFAULT_RELIABILITY = 0.9;
@@ -183,10 +184,54 @@ function calculateGeographicExplorationBoost({
   attribute,
   knownAttributes = {},
   questionsAsked = 0,
+  recentAttributes = [],
+  candidatePool = null,
 }) {
   const def = getQuestionDefinition(attribute);
-  if (def.topic !== "geography" && def.topic !== "language") {
+  const geo = getGeographyLevel(attribute);
+  if (def.topic !== "geography" && def.topic !== "language" && !geo) {
     return 1.0;
+  }
+
+  // Hierarchical Geography Suppression (Anti Country-by-Country Loop):
+  // Country-level questions are heavily suppressed unless:
+  //   1. Parent continent is confirmed YES/PROBABLY_YES, OR
+  //   2. Plausible pool mass is >= 70% concentrated in that country's continent AND not asked consecutively
+  if (geo?.level === "country" && geo.continent) {
+    const parentAns = knownAttributes[geo.continent];
+    const parentConfirmed = parentAns === "YES" || parentAns === "PROBABLY_YES";
+
+    const recentGeo = (recentAttributes || []).slice(-3).map((a) => getGeographyLevel(a));
+    const prevWasCountry = recentGeo.length > 0 && recentGeo[recentGeo.length - 1]?.level === "country";
+    const recentCountryCount = recentGeo.filter((g) => g?.level === "country").length;
+
+    let continentConcentration = 0;
+    if (!parentConfirmed && candidatePool) {
+      let massInCont = 0;
+      let totalMass = 0;
+      for (const c of candidatePool.getAll()) {
+        if ((c.strongContradictions || 0) >= 2) continue;
+        totalMass += c.probability;
+        if (getTruthValue(c.entity, geo.continent) === true || getTruthValue(c.entity, attribute) === true) {
+          massInCont += c.probability;
+        }
+      }
+      continentConcentration = totalMass > 0 ? massInCont / totalMass : 0;
+    }
+
+    if (!parentConfirmed) {
+      if (questionsAsked < 4 || continentConcentration < 0.7) {
+        return 0.04;
+      }
+      // Even when concentrated, dampen slightly compared to confirming parent continent unless parent was skipped
+      return prevWasCountry ? 0.12 : 0.45;
+    }
+
+    // Even inside a confirmed continent, prevent rapid-fire consecutive country guesses
+    if (prevWasCountry || recentCountryCount >= 2) {
+      return 0.28;
+    }
+    return 1.05;
   }
 
   const originEntries = Object.entries(knownAttributes).filter(([k]) => {
@@ -198,8 +243,11 @@ function calculateGeographicExplorationBoost({
     ([k, v]) => k.startsWith("origin_") && (v === "YES" || v === "PROBABLY_YES")
   );
 
-  if (!originAlreadyProbed && questionsAsked >= 1 && questionsAsked <= 6) {
+  if (geo?.level === "continent" && !positiveRegionConfirmed && questionsAsked >= 1 && questionsAsked <= 7) {
     return 1.24;
+  }
+  if (!originAlreadyProbed && questionsAsked >= 1 && questionsAsked <= 6) {
+    return 1.2;
   }
   if (def.topic === "geography" && positiveRegionConfirmed && knownAttributes.multi_origin !== "YES") {
     return 0.65;
@@ -274,6 +322,8 @@ export function scoreQuestion({
     attribute,
     knownAttributes: expanded,
     questionsAsked,
+    recentAttributes,
+    candidatePool,
   });
   const empiricalBoost = calculateEmpiricalBanditMultiplier(attribute, questionStats);
 

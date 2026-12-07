@@ -1,7 +1,7 @@
 import { getUnresolvedSemanticDimensions, updateConceptHypotheses } from "./conceptPlanner.js";
 import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
 import { getQuestionDefinition, propagateImplications } from "./questionGraph.js";
-import { getCanonicalQuestionIntent } from "./questionLanguage.js";
+import { canonicalizeAttributeKey, resolveCanonicalQuestion } from "./questionRegistry.js";
 
 /**
  * Maintains the authoritative V4 unified semantic evidence state for a gameplay session.
@@ -31,9 +31,12 @@ export function buildSessionEvidenceState({
   for (let i = 0; i < (answers || []).length; i++) {
     const item = answers[i];
     const q = item?.question || "";
-    const attr = item?.attribute || null;
+    const rawAttr = item?.questionId || item?.attribute || null;
+    const canon = resolveCanonicalQuestion(q, rawAttr, category);
+    const attr = canonicalizeAttributeKey(rawAttr) || canon.canonicalId || null;
     const norm = normalizeAnswer(item?.answer);
-    const intent = getCanonicalQuestionIntent(q, attr);
+    const intent = item?.canonicalPredicate || canon.semanticPredicate;
+    if (canon.canonicalId) canonicalAsked.add(canon.canonicalId);
     if (intent) canonicalAsked.add(intent);
     if (attr) {
       canonicalAsked.add(attr);
@@ -55,8 +58,10 @@ export function buildSessionEvidenceState({
 
     history.push({
       turnIndex: i + 1,
+      questionId: canon.canonicalId,
       attribute: attr,
       canonicalPredicate: intent,
+      relationship: item?.relationship || canon.relationship,
       question: q,
       answer: item?.answer,
       normalizedAnswer: norm,

@@ -1,0 +1,24 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases, checkpoints & backups (Vercel uses Turso + seed fallback)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+server/data/
+backups/
+
+# Tests & evaluation harnesses (not needed in serverless runtime)
+server/tests/
+server/evaluation/
+
+# Misc artifacts
+.DS_Store
+*.log

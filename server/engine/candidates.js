@@ -305,7 +305,11 @@ export class CandidatePool {
       return;
     }
 
-    this.unknownLogWeight = this.baseUnknownLogWeight;
+    const uncontradictedCount = candidates.filter((c) => c.contradictions === 0).length;
+    const poolBaselineFactor = Math.log(Math.max(1, candidates.length / 22)) * 0.35;
+    const activeFactor = Math.log(Math.max(1, uncontradictedCount / 22)) * 0.65;
+    this.unknownLogWeight =
+      this.baseUnknownLogWeight + Math.max(poolBaselineFactor, activeFactor);
 
     let maxLog = candidates[0].rawLogWeight;
     for (const c of candidates) {

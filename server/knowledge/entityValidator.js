@@ -1,10 +1,10 @@
 import { normalizeKey } from "./normalizer.js";
 
 const META_NOISE_LABEL_RE =
-  /\b(filmography|discography|bibliography|videography|list of|trial of|timeline of|episode list|characters in|cast of|soundtrack album|category:|wikipedia:|template:|disambiguation)\b|^\d{4}\s+in\s+(?:film|cinema|television|music|sports|literature|video games|comics|science)\b/i;
+  /\b(filmography|discography|bibliography|videography|list of|trial of|timeline of|episode list|characters in|cast of|soundtrack album|category:|wikipedia:|template:|disambiguation|rivalry|feud|derby|scandal|controversy|early life of|career of|personal life of|awards and nominations)\b|^\d{4}\s+in\s+(?:film|cinema|television|music|sports|literature|video games|comics|science)\b/i;
 
 const META_NOISE_DESC_RE =
-  /\b(wikimedia (disambiguation|list|category|template)|filmography|discography|list article|criminal trial|legal trial|court case)\b/i;
+  /\b(wikimedia (disambiguation|list|category|template)|filmography|discography|list article|criminal trial|legal trial|court case|sporting rivalry|athletic rivalry|carved wooden decoration|ship's bow|metaphor)\b/i;
 
 const CHARACTER_COMPATIBLE_P31 = new Set([
   "Q5", // human
@@ -153,18 +153,20 @@ export function validateEntityForCategory(entity, category = "anything") {
     ) {
       return { valid: false, reason: "unverified_character_p31" };
     }
+    const hasCharacterCue = /\b(actor|actress|singer|musician|player|athlete|politician|president|prime minister|chancellor|monarch|king|queen|emperor|scientist|physicist|chemist|mathematician|inventor|character|protagonist|antagonist|hero|villain|lawyer|attorney|detective|director|filmmaker|animator|author|writer|artist|painter|composer|born \d{4}|fictional|superhero|manga|anime)\b/.test(
+      summary
+    );
+    const hasNonCharDesc =
+      /\b(?:\d{4}\s+)?(?:[a-z-]+\s+){0,4}(film|movie|television series|tv series|animated film|anime series|soundtrack album|studio album|court case|legal trial|video game|musical group|rock band|fashion brand|restaurant chain|sovereign country|rivalry|ornament|decoration|term used|phrase|idiom|metaphor)\b/.test(
+        summary
+      ) ||
+      /\b(is|was)\s+an?\s+(?:[a-z0-9-]+\s+){0,3}(album|song|company|city|country|novel|brand|town|village|carving|ornament|concept|rivalry|position|title)\b/.test(
+        summary
+      );
     if (
       attrs.human !== true &&
       attrs.fictional !== true &&
-      !/\b(actor|actress|singer|musician|player|athlete|politician|scientist|character|protagonist|antagonist|hero|villain|lawyer|director|filmmaker|animator|author|writer|artist|painter|composer|born \d{4}|fictional)\b/.test(
-        summary
-      ) &&
-      (/\b(?:\d{4}\s+)?(?:[a-z-]+\s+){0,4}(film|movie|television series|tv series|animated film|anime series|soundtrack album|studio album|court case|legal trial|video game|musical group|rock band|fashion brand|restaurant chain|sovereign country)\b/.test(
-        summary
-      ) ||
-        /\b(is|was)\s+an?\s+(?:[a-z0-9-]+\s+){0,3}(album|song|company|city|country|novel|brand|town|village)\b/.test(
-          summary
-        ))
+      (!hasCharacterCue || hasNonCharDesc)
     ) {
       return { valid: false, reason: "summary_describes_non_character" };
     }

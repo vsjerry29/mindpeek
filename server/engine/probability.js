@@ -255,7 +255,8 @@ export function scoreEntityEvidence(
       clusterScale: scale,
     });
 
-    // Soft outlier protection against 1 isolated mistake / noisy database tag when other clues support the candidate
+    // Soft outlier protection against 1 isolated mistake / noisy database tag when >=3 clues support the candidate,
+    // while keeping verified contradictions (or >=2 contradictions) decisive against incompatible popular entities.
     if (isConflict && entity?.metadata?.trustLevel === "provisional") {
       delta *= 0.85;
     }
@@ -311,9 +312,14 @@ export function scoreEntityEvidence(
     const countryKeys = [
       "origin_us",
       "origin_canada",
+      "origin_mexico",
+      "origin_brazil",
       "origin_uk",
       "origin_france",
       "origin_germany",
+      "origin_italy",
+      "origin_spain",
+      "origin_russia",
       "origin_denmark",
       "origin_sweden",
       "origin_norway",
@@ -324,6 +330,7 @@ export function scoreEntityEvidence(
       "origin_china",
       "origin_sri_lanka",
       "origin_singapore",
+      "origin_australia",
       "argentine",
     ];
     const confirmedYesMap = {};
@@ -357,9 +364,13 @@ export function scoreEntityEvidence(
     }
   }
 
-  // Keep uncontradicted candidates cleanly ahead of strongly contradicted legacy entries
-  if (strongContradictions >= 1 && entity?.metadata?.trustLevel !== "provisional") {
-    evidenceLog -= 1.35 * strongContradictions;
+  // Keep uncontradicted candidates cleanly ahead of contradicted candidates while leaving
+  // 1-mistake high-support entities recoverable in backup rankings.
+  if (strongContradictions >= 2) {
+    evidenceLog -= 1.85 * strongContradictions;
+  } else if (strongContradictions === 1) {
+    const oneMistakeScale = supportingClues >= 3 ? 0.85 : 1.45;
+    evidenceLog -= oneMistakeScale;
   }
 
   // Prevent zero-clue profiles from floating above genuinely matched candidates once >=2 informative clues arrive
@@ -367,12 +378,12 @@ export function scoreEntityEvidence(
   let completenessAdjustment = 0;
   if (informativeCount >= 4) {
     if (supportingClues === 0) {
-      completenessAdjustment = -1.45;
+      completenessAdjustment = -2.25;
     } else if (supportingClues <= 1 && unknownClues >= Math.max(3, informativeCount - 2)) {
-      completenessAdjustment = -0.7;
+      completenessAdjustment = -0.85;
     }
   } else if (informativeCount >= 2 && supportingClues === 0) {
-    completenessAdjustment = -0.95;
+    completenessAdjustment = -1.15;
   }
 
   return {

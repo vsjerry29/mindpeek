@@ -43,8 +43,10 @@ export class KnowledgeStorage {
         id TEXT PRIMARY KEY,
         label TEXT NOT NULL,
         category TEXT NOT NULL DEFAULT 'anything',
+        subcategory TEXT NOT NULL DEFAULT '',
         popularity REAL NOT NULL DEFAULT 0,
         trust_level TEXT NOT NULL DEFAULT 'trusted',
+        attribute_count INTEGER NOT NULL DEFAULT 0,
         aliases TEXT NOT NULL,
         types TEXT NOT NULL,
         attributes TEXT NOT NULL,
@@ -55,6 +57,30 @@ export class KnowledgeStorage {
 
       CREATE INDEX IF NOT EXISTS idx_entities_label_lower
       ON entities (lower(label));
+
+      CREATE TABLE IF NOT EXISTS canonical_questions (
+        question_id TEXT PRIMARY KEY,
+        semantic_predicate TEXT NOT NULL,
+        relationship TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'anything',
+        dimension TEXT NOT NULL DEFAULT 'general',
+        parent_id TEXT,
+        question_text TEXT NOT NULL,
+        answerability REAL NOT NULL DEFAULT 0.85,
+        base_reliability REAL NOT NULL DEFAULT 0.9,
+        updated_at TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE TABLE IF NOT EXISTS question_marginals (
+        category TEXT NOT NULL,
+        attribute TEXT NOT NULL,
+        true_count INTEGER NOT NULL DEFAULT 0,
+        false_count INTEGER NOT NULL DEFAULT 0,
+        pop_true REAL NOT NULL DEFAULT 0,
+        pop_false REAL NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (category, attribute)
+      );
 
       CREATE TABLE IF NOT EXISTS attribute_index (
         attribute TEXT NOT NULL,
@@ -164,11 +190,17 @@ export class KnowledgeStorage {
     if (!names.has("category")) {
       this.database.exec("ALTER TABLE entities ADD COLUMN category TEXT NOT NULL DEFAULT 'anything'");
     }
+    if (!names.has("subcategory")) {
+      this.database.exec("ALTER TABLE entities ADD COLUMN subcategory TEXT NOT NULL DEFAULT ''");
+    }
     if (!names.has("popularity")) {
       this.database.exec("ALTER TABLE entities ADD COLUMN popularity REAL NOT NULL DEFAULT 0");
     }
     if (!names.has("trust_level")) {
       this.database.exec("ALTER TABLE entities ADD COLUMN trust_level TEXT NOT NULL DEFAULT 'trusted'");
+    }
+    if (!names.has("attribute_count")) {
+      this.database.exec("ALTER TABLE entities ADD COLUMN attribute_count INTEGER NOT NULL DEFAULT 0");
     }
     if (!names.has("updated_at")) {
       this.database.exec("ALTER TABLE entities ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
@@ -184,8 +216,10 @@ export class KnowledgeStorage {
         id,
         label,
         category,
+        subcategory,
         popularity,
         trust_level,
+        attribute_count,
         aliases,
         types,
         attributes,
@@ -193,7 +227,7 @@ export class KnowledgeStorage {
         metadata,
         updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.deleteAttributes = this.database.prepare(
@@ -370,8 +404,14 @@ export class KnowledgeStorage {
     this.deleteAliases.run(entity.id);
 
     const category = inferCategoryFromEntity(entity);
+    const subcategory = String(
+      entity.subcategory || entity.metadata?.subcategory || (entity.types && entity.types[0]) || ""
+    ).slice(0, 64);
     const popularity = Number(entity.metadata?.popularity ?? 0);
     const trustLevel = entity.metadata?.trustLevel || "trusted";
+    const boolCount = Object.values(entity.attributes || {}).filter(
+      (v) => v === true || v === false
+    ).length;
     const nowIso = new Date().toISOString();
     const sourceLabel = Array.isArray(entity.metadata?.sources)
       ? entity.metadata.sources[0]?.name || entity.metadata.source || "seed"
@@ -381,8 +421,10 @@ export class KnowledgeStorage {
       entity.id,
       entity.label,
       category,
+      subcategory,
       popularity,
       trustLevel,
+      boolCount,
       JSON.stringify(entity.aliases || []),
       JSON.stringify(entity.types || []),
       JSON.stringify(entity.attributes || {}),
@@ -553,27 +595,38 @@ export class KnowledgeStorage {
       scoreById.set(id, (scoreById.get(id) || 0) + delta);
     };
 
-    for (const attr of positiveAttrs) {
-      for (const id of this.getIdsByAttribute(attr, true, 600)) {
-        bump(id, 3);
-      }
-      for (const id of this.getIdsByAttribute(attr, false, 600)) {
-        bump(id, -4);
-      }
-    }
-
-    for (const attr of negativeAttrs) {
-      for (const id of this.getIdsByAttribute(attr, false, 600)) {
-        bump(id, 2);
-      }
-      for (const id of this.getIdsByAttribute(attr, true, 600)) {
-        bump(id, -4);
+    const allFilterAttrs = [...new Set([...(positiveAttrs || []), ...(negativeAttrs || [])])];
+    if (allFilterAttrs.length > 0) {
+      const catClause = targetCat ? "e.category = ?" : "1=1";
+      const posSet = new Set(positiveAttrs || []);
+      const negSet = new Set(negativeAttrs || []);
+      const placeholders = allFilterAttrs.map(() => "?").join(",");
+      const sql = `
+        SELECT a.entity_id, a.attribute, a.value, e.popularity
+        FROM attribute_index a
+        INNER JOIN entities e ON e.id = a.entity_id
+        WHERE ${catClause}
+          AND a.attribute IN (${placeholders})
+      `;
+      const params = targetCat ? [targetCat, ...allFilterAttrs] : [...allFilterAttrs];
+      const rows = this.database.prepare(sql).all(...params);
+      for (const row of rows) {
+        if (excludeSet.has(row.entity_id)) continue;
+        let delta = 0;
+        if (posSet.has(row.attribute)) {
+          delta = row.value === "true" ? 4 : -9;
+        } else if (negSet.has(row.attribute)) {
+          delta = row.value === "false" ? 3 : -9;
+        }
+        if (delta !== 0) {
+          bump(row.entity_id, delta * 1000 + Number(row.popularity || 0) * 0.1);
+        }
       }
     }
 
     const rankedIds = [...scoreById.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, safeLimit * 3)
+      .slice(0, safeLimit * 2)
       .map(([id]) => id);
 
     const out = [];
@@ -592,10 +645,28 @@ export class KnowledgeStorage {
       if (out.length >= safeLimit) return out;
     }
 
+    // For broad/diverse "anything" round start, fetch balanced high-popularity slices across categories
+    if (!targetCat && allFilterAttrs.length === 0) {
+      const cats = ["characters", "movies", "animals", "objects", "places", "brands", "food", "anything"];
+      const perCat = Math.max(12, Math.ceil(safeLimit / cats.length));
+      for (const c of cats) {
+        const slice = this.getBoundedEntities({ category: c, limit: perCat, includeInvalid });
+        for (const ent of slice) {
+          if (seenIds.has(ent.id) || excludeSet.has(ent.id)) continue;
+          const canonKey = `${ent.category || "anything"}::${normalizeKey(ent.label)}`;
+          if (!includeInvalid && seenCanonical.has(canonKey)) continue;
+          out.push(ent);
+          seenIds.add(ent.id);
+          seenCanonical.add(canonKey);
+          if (out.length >= safeLimit) return out;
+        }
+      }
+    }
+
     if (out.length < safeLimit) {
       const fill = this.getBoundedEntities({
         category: targetCat,
-        limit: safeLimit - out.length + excludeSet.size + seenIds.size + 10,
+        limit: safeLimit - out.length + Math.min(excludeSet.size, 30) + 20,
         includeInvalid,
       });
       for (const ent of fill) {
@@ -610,6 +681,97 @@ export class KnowledgeStorage {
     }
 
     return out;
+  }
+
+  recomputeMarginals() {
+    const nowIso = new Date().toISOString();
+    const rows = this.database
+      .prepare(
+        `SELECT e.category AS category,
+                a.attribute AS attribute,
+                SUM(CASE WHEN a.value = 'true' THEN 1 ELSE 0 END) AS true_count,
+                SUM(CASE WHEN a.value = 'false' THEN 1 ELSE 0 END) AS false_count,
+                SUM(CASE WHEN a.value = 'true' THEN (1.0 + MIN(e.popularity, 100) / 300.0) ELSE 0 END) AS pop_true,
+                SUM(CASE WHEN a.value = 'false' THEN (1.0 + MIN(e.popularity, 100) / 300.0) ELSE 0 END) AS pop_false
+         FROM attribute_index a
+         INNER JOIN entities e ON e.id = a.entity_id
+         GROUP BY e.category, a.attribute`
+      )
+      .all();
+
+    const insertMarg = this.database.prepare(`
+      INSERT OR REPLACE INTO question_marginals (
+        category, attribute, true_count, false_count, pop_true, pop_false, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const anyAccum = new Map();
+    this.database.exec("BEGIN");
+    try {
+      this.database.exec("DELETE FROM question_marginals");
+      for (const r of rows) {
+        insertMarg.run(
+          r.category || "anything",
+          r.attribute,
+          Number(r.true_count || 0),
+          Number(r.false_count || 0),
+          Number(r.pop_true || 0),
+          Number(r.pop_false || 0),
+          nowIso
+        );
+        const prev = anyAccum.get(r.attribute) || { tc: 0, fc: 0, pt: 0, pf: 0 };
+        prev.tc += Number(r.true_count || 0);
+        prev.fc += Number(r.false_count || 0);
+        prev.pt += Number(r.pop_true || 0);
+        prev.pf += Number(r.pop_false || 0);
+        anyAccum.set(r.attribute, prev);
+      }
+      for (const [attr, agg] of anyAccum.entries()) {
+        if (rows.some((r) => r.category === "anything" && r.attribute === attr)) continue;
+        insertMarg.run("anything", attr, agg.tc, agg.fc, agg.pt, agg.pf, nowIso);
+      }
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+    return rows.length;
+  }
+
+  getQuestionMarginals(category = "anything") {
+    const rows = this.database
+      .prepare("SELECT * FROM question_marginals WHERE category = ?")
+      .all(category || "anything");
+    const map = {};
+    for (const r of rows) {
+      map[r.attribute] = {
+        trueCount: Number(r.true_count || 0),
+        falseCount: Number(r.false_count || 0),
+        popTrue: Number(r.pop_true || 0),
+        popFalse: Number(r.pop_false || 0),
+      };
+    }
+    return map;
+  }
+
+  getCoverageStats() {
+    const byCat = this.database
+      .prepare(
+        `SELECT category,
+                COUNT(*) AS entity_count,
+                AVG(attribute_count) AS avg_attrs,
+                SUM(CASE WHEN attribute_count >= 4 THEN 1 ELSE 0 END) AS rich_count
+         FROM entities
+         GROUP BY category
+         ORDER BY entity_count DESC`
+      )
+      .all();
+    return byCat.map((r) => ({
+      category: r.category,
+      entityCount: Number(r.entity_count || 0),
+      avgAttributes: Number((Number(r.avg_attrs || 0)).toFixed(2)),
+      richCount: Number(r.rich_count || 0),
+    }));
   }
 
   recordCompletedGame({

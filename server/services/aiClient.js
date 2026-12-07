@@ -4,9 +4,13 @@ import {
   extractQuestionTraitDependencies,
   findBannedLanguageTerms,
   getCanonicalQuestionIntent,
+  resolveCanonicalQuestion,
   simplifyQuestionText,
   validateSimpleQuestion,
 } from "../engine/questionLanguage.js";
+import {
+  canonicalizeAttributeKey,
+} from "../engine/questionRegistry.js";
 import {
   isCompatibleWithEvidence,
   validateEntityForCategory,
@@ -380,7 +384,8 @@ export function detectQuestionIssue(
   question,
   answers = [],
   expandedKnown = {},
-  category = "anything"
+  category = "anything",
+  { attributeHint = null, questionHistory = null, allowContinentBeforeCountryCheck = false } = {}
 ) {
   const clean = sanitizeText(question, 220);
   if (!clean) return "Empty question text";
@@ -409,14 +414,39 @@ export function detectQuestionIssue(
   }
 
   // Canonical semantic identity & dependency conflict check across wording variants
-  const candidateIntent = getCanonicalQuestionIntent(clean);
-  const candidateDeps = extractQuestionTraitDependencies(clean);
+  const canonRecord = resolveCanonicalQuestion(clean, attributeHint, category);
+  const candidateIntent = canonRecord.canonicalId;
+  const candidateDeps =
+    canonRecord.relationship &&
+    !["nationality_origin", "character_trait", "trait"].includes(canonRecord.relationship)
+      ? [canonRecord.canonicalId]
+      : canonRecord.dependencies || [];
+  const normHint = canonicalizeAttributeKey(attributeHint);
+
+  if (normHint && expandedKnown?.[normHint]) {
+    return `Canonical attribute '${normHint}' already answered or established (${expandedKnown[normHint]})`;
+  }
+
+  if (allowContinentBeforeCountryCheck && canonRecord.geoInfo?.level === "country") {
+    const parentContinent = canonRecord.geoInfo.continent;
+    const continentAnswered = parentContinent && expandedKnown?.[parentContinent];
+    if (
+      parentContinent &&
+      continentAnswered !== "YES" &&
+      continentAnswered !== "PROBABLY_YES"
+    ) {
+      return `Must explore parent continent (${parentContinent}) before country (${candidateIntent})`;
+    }
+  }
 
   for (const dep of candidateDeps) {
     if (!meetsRequirements(dep, expandedKnown, category)) {
       return `Trait '${dep}' is excluded by category or prior hierarchy`;
     }
-    if (expandedKnown?.[dep] === "YES" || expandedKnown?.[dep] === "NO") {
+    if (expandedKnown?.[dep]) {
+      if (expandedKnown[dep] === "UNKNOWN") {
+        return `Trait '${dep}' already answered Don't Know; do not re-ask`;
+      }
       // If single intent matches already-established trait, or composite asks something already ruled NO
       if (candidateDeps.length === 1 || expandedKnown[dep] === "NO") {
         return `Trait '${dep}' is already established (${expandedKnown[dep]})`;
@@ -433,35 +463,57 @@ export function detectQuestionIssue(
 
   const candidateNorm = clean.toLowerCase().replace(/[^a-z0-9]/g, "");
   const candidateTokens = normalizeQuestionTokens(clean);
+  const historyRecords = [
+    ...(Array.isArray(answers) ? answers : []),
+    ...(Array.isArray(questionHistory) ? questionHistory : []),
+  ];
 
-  for (const item of answers) {
-    const prevClean = sanitizeText(item.question, 220);
-    const prevNorm = prevClean.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (candidateNorm === prevNorm) {
-      return `Exact duplicate of previous question: "${item.question}"`;
+  for (const item of historyRecords) {
+    const prevClean = sanitizeText(item?.question || "", 220);
+    if (prevClean) {
+      const prevNorm = prevClean.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (candidateNorm === prevNorm) {
+        return `Exact duplicate of previous question: "${item.question}"`;
+      }
     }
 
-    const prevIntent = getCanonicalQuestionIntent(prevClean, item?.attribute || null);
-    if (candidateIntent && prevIntent && candidateIntent === prevIntent) {
-      return `Semantic duplicate of previous question "${item.question}" (${candidateIntent})`;
-    }
+    const prevRecord = resolveCanonicalQuestion(
+      prevClean,
+      item?.questionId || item?.attribute || null,
+      category
+    );
+    const prevId = item?.questionId || prevRecord.canonicalId;
+    const prevPred = item?.canonicalPredicate || prevRecord.semanticPredicate;
+    const prevSig = item?.predicateSignature || prevRecord.predicateSignature;
 
-    const prevTokens = normalizeQuestionTokens(prevClean);
-    const sim = jaccardSimilarity(candidateTokens, prevTokens);
-    if (sim >= 0.72) {
-      return `Too similar to previous question: "${item.question}"`;
-    }
     if (
-      candidateTokens.length > 0 &&
-      prevTokens.length > 0 &&
-      ((candidateTokens.length <= 2 &&
-        prevTokens.length <= 2 &&
-        candidateTokens.every((t) => prevTokens.includes(t))) ||
-        (prevTokens.length === 2 &&
-          candidateTokens.length <= 4 &&
-          prevTokens.every((t) => candidateTokens.includes(t))))
+      (candidateIntent && prevId && candidateIntent === prevId) ||
+      (canonRecord.semanticPredicate && prevPred && canonRecord.semanticPredicate === prevPred) ||
+      (canonRecord.predicateSignature &&
+        canonRecord.predicateSignature !== "unknown_predicate" &&
+        canonRecord.predicateSignature === prevSig)
     ) {
-      return `Overlaps same core trait as "${item.question}"`;
+      return `Semantic duplicate of previous question "${item.question || prevId}" (${candidateIntent})`;
+    }
+
+    if (prevClean) {
+      const prevTokens = normalizeQuestionTokens(prevClean);
+      const sim = jaccardSimilarity(candidateTokens, prevTokens);
+      if (sim >= 0.68) {
+        return `Too similar to previous question: "${item.question}"`;
+      }
+      if (
+        candidateTokens.length > 0 &&
+        prevTokens.length > 0 &&
+        ((candidateTokens.length <= 2 &&
+          prevTokens.length <= 2 &&
+          candidateTokens.every((t) => prevTokens.includes(t))) ||
+          (prevTokens.length === 2 &&
+            candidateTokens.length <= 4 &&
+            prevTokens.every((t) => candidateTokens.includes(t))))
+      ) {
+        return `Overlaps same core trait as "${item.question}"`;
+      }
     }
   }
 
@@ -469,10 +521,10 @@ export function detectQuestionIssue(
   const candidateLower = clean.toLowerCase();
   const confirmedYes = answers
     .filter((a) => a.answer === "Yes")
-    .map((a) => a.question.toLowerCase());
+    .map((a) => String(a.question || "").toLowerCase());
   const confirmedNo = answers
     .filter((a) => a.answer === "No")
-    .map((a) => a.question.toLowerCase());
+    .map((a) => String(a.question || "").toLowerCase());
 
   // Prevent real-person vs fictional-medium origin traps without deadlocking fictional follow-ups
   const isConfirmedRealPerson =

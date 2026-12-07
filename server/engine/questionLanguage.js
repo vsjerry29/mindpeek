@@ -1,3 +1,8 @@
+import {
+  extractCanonicalDependencies,
+  resolveCanonicalQuestion,
+} from "./questionRegistry.js";
+
 const UNCONDITIONAL_BANNED_TERMS = [
   "production",
   "productions",
@@ -290,117 +295,12 @@ function titleCaseSimple(text) {
     .join(" ");
 }
 
-const CANONICAL_INTENT_RULES = [
-  ["origin_north_america", /\b(north america|north american)\b/i],
-  ["origin_us", /\b(united states|u\.s\.a?\.?|america|american)\b/i],
-  ["origin_canada", /\b(canada|canadian)\b/i],
-  ["origin_europe", /\b(europe|european)\b/i],
-  ["origin_uk", /\b(united kingdom|u\.k\.?|britain|british|england|englishman|englishwoman)\b/i],
-  ["origin_france", /\b(france|french)\b/i],
-  ["origin_germany", /\b(germany|german)\b/i],
-  ["origin_italy", /\b(italy|italian)\b/i],
-  ["origin_spain", /\b(spain|spanish)\b/i],
-  ["origin_nordic", /\b(nordic|scandinavia|scandinavian)\b/i],
-  ["origin_denmark", /\b(denmark|danish|dane)\b/i],
-  ["origin_sweden", /\b(sweden|swedish|swede)\b/i],
-  ["origin_norway", /\b(norway|norwegian)\b/i],
-  ["origin_oceania", /\b(australia|australian|new zealand|oceania)\b/i],
-  ["origin_china", /\b(china|chinese)\b(?!.*language)/i],
-  ["origin_asia", /\b(asia|asian)\b(?!.*south india|.*east asia)/i],
-  ["origin_south_india", /\b(south india|south indian)\b/i],
-  ["origin_india", /\b(india|indian)\b(?!.*south india)/i],
-  ["origin_east_asia", /\b(east asia|east asian)\b/i],
-  ["origin_japan", /\b(japan|japanese)\b(?!.*language)/i],
-  ["origin_korea", /\b(south korea|korean)\b(?!.*language)/i],
-  ["origin_sri_lanka", /\b(sri lanka|sri lankan)\b/i],
-  ["origin_singapore", /\b(singapore|singaporean)\b/i],
-  ["origin_south_america", /\b(south america|south american|latin america)\b/i],
-  ["origin_africa", /\b(africa|african)\b/i],
-  ["argentine", /\b(argentina|argentine|argentinian)\b/i],
-  ["portuguese", /\b(portugal|portuguese)\b/i],
-  ["language_tamil", /\btamil\b/i],
-  ["language_hindi", /\bhindi\b/i],
-  ["language_english", /\bin english\b|\benglish language\b/i],
-  ["language_japanese", /\bin japanese\b|\bjapanese language\b/i],
-  ["language_korean", /\bin korean\b|\bkorean language\b/i],
-  ["human", /\breal person\b|\breal life person\b|\breal-life person\b/i],
-  ["human_species", /\bhuman being\b|\bis (?:your character|this character|he|she|it) human\b/i],
-  ["fictional", /\bfictional\b/i],
-  ["alive", /\bstill alive\b|\bcurrently alive\b|\bliving today\b/i],
-  ["male", /\bis (?:your character |this person |it |he |she )?(?:a )?male\b|\ba man\b/i],
-  ["athlete", /\bathlete\b|\bsports\b/i],
-  ["footballer", /\bfootball\b|\bsoccer\b/i],
-  ["cricketer", /\bcricket\b/i],
-  ["actor", /(?<!played by a real )\b(?:actor|actress)\b|\bacting\b/i],
-  ["director", /\bdirector\b|\bfilmmaker\b/i],
-  ["musician", /\bmusician\b|\bsinger\b/i],
-  ["scientist", /\bscientist\b|\bscience\b(?! fiction)/i],
-  ["politician", /\bpolitician\b|\bpolitical leader\b/i],
-  ["writer", /\bwriter\b|\bauthor\b/i],
-  ["superhero", /\bsuperhero\b/i],
-  ["villain_antagonist", /\bvillain\b|\bbad guy\b|\bantagonist\b/i],
-  ["hero_protagonist", /\bhero\b(?!.*superhero)/i],
-  ["criminal_role", /\bcommits? crimes\b|\bcriminal\b|\bhitman\b|\bassassin\b|\bgangster\b|\bbreaks? laws\b/i],
-  ["supernatural_powers", /\bsuperpowers\b|\bmagic powers\b|\bmagical\b/i],
-  ["live_action", /\blive-action\b|\blive action\b|\bplayed by a real actor\b/i],
-  ["video_game_character", /\bvideo game\b/i],
-  ["book_character", /\bfrom a book\b|\bnovel\b/i],
-  ["comic_character", /\bcomics?\b|\bmanga\b/i],
-  ["tv_series", /\btv show\b|\btelevision\b|\bstreaming show\b|\btv series\b/i],
-  ["movie", /\bis it a movie\b|\bmainly from movies\b|\bfeature film\b/i],
-  ["animated", /\bcartoon\b|\banime\b|\banimated (?:character|film|movie|show|series|feature)\b|\bis (?:it|he|she|your character|this) (?:an )?animated\b/i],
-  ["mammal", /\bmammal\b/i],
-  ["bird", /\bbird\b/i],
-  ["reptile", /\breptile\b/i],
-  ["amphibian", /\bamphibian\b/i],
-  ["herbivore", /\beat plants\b|\bherbivore\b/i],
-  ["carnivore", /\beat meat\b|\bcarnivore\b/i],
-  ["domestic_pet", /\bpet or farm\b|\bdomesticated\b|\bkept as a pet\b/i],
-  ["nocturnal", /\bactive at night\b|\bnocturnal\b/i],
-  ["has_horns_antlers", /\bhorns or antlers\b|\bhas horns\b/i],
-  ["distinctive_nose_snout", /\bspecial nose\b|\blong or special nose\b|\bsnout\b/i],
-  ["lays_eggs", /\blay eggs?\b/i],
-  ["venomous_poisonous", /\bvenomous\b|\bpoisonous\b/i],
-  ["stripes_spots", /\bstripes or spots\b|\bstriped\b|\bspotted\b/i],
-  ["can_fly", /\bcan it fly\b/i],
-  ["electronic", /\belectricity\b|\belectronic\b|\bbattery\b/i],
-  ["wooden", /\bmade of wood\b|\bwooden\b/i],
-  ["sharp_blade", /\bsharp edge\b|\bsharp blade\b|\bsharp point\b/i],
-  ["writing_reading", /\bwrite or read\b/i],
-  ["keeps_time", /\bkeep or measure time\b|\bmeasure time\b/i],
-  ["optical_lens", /\bglass lenses\b|\boptical lens\b/i],
-  ["measuring_tool", /\bmeasure weight\b|\bmeasuring\b|\bmeasure size\b/i],
-  ["construction_tool", /\bbuilders or mechanics\b|\bbuilders or workers\b|\bconstruction tool\b/i],
-  ["kitchen_item", /\bused in a kitchen\b|\bkitchen\b/i],
-  ["uses_string_or_cord", /\bstring or rope\b|\bstring or cord\b/i],
-  ["ancient_pre1900", /\bbefore 1900\b|\bancient\b/i],
-  ["capital_city", /\bcapital city\b/i],
-  ["religious_site", /\btemple, church\b|\bholy site\b/i],
-  ["spicy", /\btaste spicy\b|\bspicy\b/i],
-  ["has_rice", /\bwith rice\b/i],
-  ["has_noodles_pasta", /\bnoodles or pasta\b/i],
-  ["sweet", /\btaste sweet\b|\bsweet dish\b/i],
-  ["beverage", /\ba drink\b|\bbeverage\b/i],
-  ["scientific_phenomenon", /\bscientific law\b|\bnatural effect\b|\bphysics\b/i],
-  ["psychological_effect", /\bhuman mind works\b|\bpsychological\b/i],
-];
-
-const SUBJECT_NOISE_RE =
-  /^(?:is|are|was|were|does|do|did|can|could|would|has|have)\s+(?:it|this|that|he|she|they|your character|this character|this person|the character|the person|the movie|the show|the animal|the object|the place|the brand|the food)\s+/i;
-
 /**
  * Extracts all canonical trait intents referenced by a free-form question so compound
  * phrasings like "Is he a British actor?" catch redundancy or contradiction with origin_uk/actor.
  */
 export function extractQuestionTraitDependencies(questionText = "") {
-  const clean = String(questionText || "").trim();
-  const deps = [];
-  for (const [canonKey, pattern] of CANONICAL_INTENT_RULES) {
-    if (pattern.test(clean)) {
-      deps.push(canonKey);
-    }
-  }
-  return [...new Set(deps)];
+  return extractCanonicalDependencies(questionText);
 }
 
 /**
@@ -408,29 +308,7 @@ export function extractQuestionTraitDependencies(questionText = "") {
  * or framing variations ("Is he from Europe?" vs "Is it from Europe?").
  */
 export function getCanonicalQuestionIntent(questionText = "", attributeHint = null) {
-  const deps = extractQuestionTraitDependencies(questionText);
-  if (deps.length === 1) {
-    return deps[0];
-  }
-  if (deps.length > 1) {
-    // Stable composite signature
-    return deps.sort().join("+");
-  }
-
-  if (attributeHint && !/^dyn_\d+/.test(attributeHint)) {
-    return String(attributeHint).trim().toLowerCase();
-  }
-
-  let predicate = String(questionText || "")
-    .toLowerCase()
-    .replace(/[?!.,'"]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  predicate = predicate.replace(SUBJECT_NOISE_RE, "");
-  predicate = predicate
-    .replace(/\b(he|she|they|it|him|her|his|their|them|a|an|the)\b/g, " ")
-    .replace(/\s+/g, "_")
-    .replace(/^_+|_+$/g, "");
-
-  return predicate || "unknown_intent";
+  return resolveCanonicalQuestion(questionText, attributeHint).canonicalId;
 }
+
+export { resolveCanonicalQuestion };

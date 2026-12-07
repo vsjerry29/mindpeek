@@ -1,4 +1,5 @@
 import { validateStoredEntity } from "../knowledge/migration.js";
+import { normalizeKey } from "../knowledge/normalizer.js";
 
 const DEFAULT_SYNC_TTL_MS = 5 * 60 * 1000;
 const MAX_REMOTE_ENTITIES = 250;
@@ -34,6 +35,8 @@ export class TursoKnowledgeSync {
       hydratedClaims: 0,
       hydratedStats: 0,
     };
+    this.remoteMarginalsCache = new Map();
+    this.turnQueryCache = new Map();
     this.lastError = null;
     this._syncPromise = null;
     this._initPromise = null;
@@ -77,7 +80,52 @@ export class TursoKnowledgeSync {
               popularity REAL NOT NULL DEFAULT 0,
               trust_level TEXT NOT NULL DEFAULT 'provisional',
               entity_json TEXT NOT NULL,
-              updated_at TEXT NOT NULL
+              updated_at TEXT NOT NULL,
+              canonical_key TEXT NOT NULL DEFAULT '',
+              subcategory TEXT NOT NULL DEFAULT '',
+              attribute_count INTEGER NOT NULL DEFAULT 0
+            )`,
+          },
+          {
+            sql: `CREATE TABLE IF NOT EXISTS kb_attribute_index (
+              category TEXT NOT NULL,
+              attribute TEXT NOT NULL,
+              value TEXT NOT NULL,
+              popularity REAL NOT NULL DEFAULT 0,
+              entity_id TEXT NOT NULL,
+              PRIMARY KEY (category, attribute, value, entity_id)
+            )`,
+          },
+          {
+            sql: `CREATE TABLE IF NOT EXISTS kb_alias_index (
+              alias_key TEXT NOT NULL,
+              category TEXT NOT NULL,
+              entity_id TEXT NOT NULL,
+              PRIMARY KEY (alias_key, category, entity_id)
+            )`,
+          },
+          {
+            sql: `CREATE TABLE IF NOT EXISTS kb_question_marginals (
+              category TEXT NOT NULL,
+              attribute TEXT NOT NULL,
+              true_count INTEGER NOT NULL DEFAULT 0,
+              false_count INTEGER NOT NULL DEFAULT 0,
+              pop_true REAL NOT NULL DEFAULT 0,
+              pop_false REAL NOT NULL DEFAULT 0,
+              updated_at TEXT NOT NULL,
+              PRIMARY KEY (category, attribute)
+            )`,
+          },
+          {
+            sql: `CREATE TABLE IF NOT EXISTS kb_canonical_questions (
+              question_id TEXT PRIMARY KEY,
+              semantic_predicate TEXT NOT NULL,
+              relationship TEXT NOT NULL,
+              category TEXT NOT NULL DEFAULT 'anything',
+              dimension TEXT NOT NULL DEFAULT 'general',
+              parent_id TEXT,
+              question_text TEXT NOT NULL,
+              base_reliability REAL NOT NULL DEFAULT 0.9
             )`,
           },
           {
@@ -118,6 +166,29 @@ export class TursoKnowledgeSync {
             )`,
           },
         ]);
+        try {
+          const info = await this.turso.execute("SELECT name FROM pragma_table_info('kb_entities')");
+          const cols = new Set((info?.rows || []).map((r) => r.name));
+          if (cols.size > 0) {
+            const alters = [];
+            if (!cols.has("canonical_key")) {
+              alters.push({ sql: "ALTER TABLE kb_entities ADD COLUMN canonical_key TEXT NOT NULL DEFAULT ''" });
+            }
+            if (!cols.has("subcategory")) {
+              alters.push({ sql: "ALTER TABLE kb_entities ADD COLUMN subcategory TEXT NOT NULL DEFAULT ''" });
+            }
+            if (!cols.has("attribute_count")) {
+              alters.push({ sql: "ALTER TABLE kb_entities ADD COLUMN attribute_count INTEGER NOT NULL DEFAULT 0" });
+            }
+            alters.push({ sql: "CREATE INDEX IF NOT EXISTS idx_kb_ent_cat_pop ON kb_entities (category, popularity DESC)" });
+            alters.push({ sql: "CREATE INDEX IF NOT EXISTS idx_kb_attr_pop ON kb_attribute_index (category, attribute, value, popularity DESC)" });
+            if (alters.length > 0) {
+              await this.turso.executeBatch(alters);
+            }
+          }
+        } catch {
+          // Ignore optional index/migration on unit mocks
+        }
         this.remoteReady = true;
         this._recordOutcome(true);
         return true;
@@ -145,7 +216,7 @@ export class TursoKnowledgeSync {
         await this.initRemote();
         const outputs = await this.turso.executeBatch([
           {
-            sql: "SELECT entity_json FROM kb_entities ORDER BY updated_at DESC LIMIT ?",
+            sql: "SELECT entity_json FROM kb_entities WHERE id NOT LIKE 'wd_%' ORDER BY updated_at DESC LIMIT ?",
             args: [MAX_REMOTE_ENTITIES],
           },
           {
@@ -256,27 +327,327 @@ export class TursoKnowledgeSync {
     return this.syncFromRemote({ force: false });
   }
 
-  _buildEntityUpsertStatements(entities = [], nowIso) {
+  _buildEntityUpsertStatements(entities = [], nowIso, { includeIndexes = false, maxCount = 12 } = {}) {
     const stmts = [];
-    for (const ent of (entities || []).slice(0, 12)) {
+    for (const ent of (entities || []).slice(0, maxCount)) {
       if (!ent?.id || !ent?.label) continue;
       if (!validateStoredEntity(ent, ent.category).valid) continue;
+      const cat = ent.category || "anything";
+      const pop = Number(ent.metadata?.popularity ?? 0);
+      const canonKey = normalizeKey(ent.label);
+      const subcat = String(ent.subcategory || ent.metadata?.subcategory || (ent.types && ent.types[0]) || "").slice(0, 64);
+      const attrCount = Object.values(ent.attributes || {}).filter((v) => v === true || v === false).length;
+
       stmts.push({
         sql: `INSERT OR REPLACE INTO kb_entities (
-          id, label, category, popularity, trust_level, entity_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          id, label, category, popularity, trust_level, entity_json, updated_at,
+          canonical_key, subcategory, attribute_count
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           ent.id,
           ent.label,
-          ent.category || "anything",
-          Number(ent.metadata?.popularity ?? 0),
+          cat,
+          pop,
           ent.metadata?.trustLevel || "provisional",
           JSON.stringify(ent),
           nowIso,
+          canonKey,
+          subcat,
+          attrCount,
         ],
       });
+
+      if (includeIndexes) {
+        for (const [attr, val] of Object.entries(ent.attributes || {})) {
+          if (val !== true && val !== false) continue;
+          stmts.push({
+            sql: `INSERT OR REPLACE INTO kb_attribute_index (
+              category, attribute, value, popularity, entity_id
+            ) VALUES (?, ?, ?, ?, ?)`,
+            args: [cat, attr, String(val), pop, ent.id],
+          });
+        }
+        const aliasKeys = [
+          canonKey,
+          ...(ent.aliases || []).map((a) => normalizeKey(a)),
+        ].filter(Boolean);
+        for (const ak of [...new Set(aliasKeys)].slice(0, 8)) {
+          stmts.push({
+            sql: `INSERT OR REPLACE INTO kb_alias_index (
+              alias_key, category, entity_id
+            ) VALUES (?, ?, ?)`,
+            args: [ak, cat, ent.id],
+          });
+        }
+      }
     }
     return stmts;
+  }
+
+  async fetchQuestionMarginals(category = "anything") {
+    if (!this.enabled) return {};
+    const cat = category || "anything";
+    const cached = this.remoteMarginalsCache.get(cat);
+    if (cached && Date.now() - cached.ts < this.syncTtlMs) {
+      return cached.map;
+    }
+    try {
+      await this.initRemote();
+      const res = await this.turso.execute(
+        "SELECT attribute, true_count, false_count, pop_true, pop_false FROM kb_question_marginals WHERE category = ?",
+        [cat]
+      );
+      const map = {};
+      for (const r of res?.rows || []) {
+        map[r.attribute] = {
+          trueCount: Number(r.true_count || 0),
+          falseCount: Number(r.false_count || 0),
+          popTrue: Number(r.pop_true || 0),
+          popFalse: Number(r.pop_false || 0),
+        };
+      }
+      if (Object.keys(map).length > 0 && this.knowledgeBase?.storage?.database) {
+        const nowIso = new Date().toISOString();
+        const stmt = this.knowledgeBase.storage.database.prepare(`
+          INSERT OR REPLACE INTO question_marginals (
+            category, attribute, true_count, false_count, pop_true, pop_false, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const [attr, m] of Object.entries(map)) {
+          stmt.run(cat, attr, m.trueCount, m.falseCount, m.popTrue, m.popFalse, nowIso);
+        }
+      }
+      this.remoteMarginalsCache.set(cat, { ts: Date.now(), map });
+      return map;
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Fetches ONLY a bounded slice (<= 220) of relevant indexed candidates from Turso
+   * instead of downloading the entire 10k-100k+ database on serverless requests.
+   */
+  async fetchCandidatesForTurn({
+    category = "anything",
+    positiveAttrs = [],
+    negativeAttrs = [],
+    excludeIds = [],
+    limit = 220,
+  } = {}) {
+    if (!this.enabled) return [];
+    const targetCat = category && category !== "anything" ? category : null;
+    const pos = [...new Set((positiveAttrs || []).filter(Boolean))].slice(0, 8);
+    const neg = [...new Set((negativeAttrs || []).filter(Boolean))].slice(0, 8);
+    const cacheSig = `${targetCat || "anything"}::+${pos.sort().join(",")}::-${neg.sort().join(",")}`;
+    const cached = this.turnQueryCache.get(cacheSig);
+    if (cached && Date.now() - cached.ts < 60_000) {
+      return cached.entities.filter((e) => !excludeIds.includes(e.id));
+    }
+
+    try {
+      await this.initRemote();
+      const safeLimit = Math.min(Math.max(Number(limit) || 220, 20), 280);
+      const allAttrs = [...new Set([...pos, ...neg])];
+      const stmts = [];
+
+      if (allAttrs.length > 0) {
+        const scoreParts = [];
+        const scoreArgs = [];
+        for (const a of pos) {
+          scoreParts.push("WHEN a.attribute = ? AND a.value = 'true' THEN 4 WHEN a.attribute = ? AND a.value = 'false' THEN -9");
+          scoreArgs.push(a, a);
+        }
+        for (const a of neg) {
+          scoreParts.push("WHEN a.attribute = ? AND a.value = 'false' THEN 3 WHEN a.attribute = ? AND a.value = 'true' THEN -9");
+          scoreArgs.push(a, a);
+        }
+        const attrPh = allAttrs.map(() => "?").join(",");
+        const catFilter = targetCat ? "a.category = ? AND e.category = ?" : "1=1";
+        const catArgs = targetCat ? [targetCat, targetCat] : [];
+        stmts.push({
+          sql: `SELECT e.entity_json,
+                       (SUM(CASE ${scoreParts.join(" ")} ELSE 0 END) * 1000 + e.popularity) AS rank_score
+                FROM kb_attribute_index a
+                INNER JOIN kb_entities e ON e.id = a.entity_id
+                WHERE ${catFilter} AND a.attribute IN (${attrPh})
+                GROUP BY e.id
+                ORDER BY rank_score DESC
+                LIMIT ?`,
+          args: [...scoreArgs, ...catArgs, ...allAttrs, safeLimit],
+        });
+      }
+
+      if (targetCat) {
+        stmts.push({
+          sql: "SELECT entity_json FROM kb_entities WHERE category = ? ORDER BY popularity DESC LIMIT ?",
+          args: [targetCat, allAttrs.length > 0 ? 45 : safeLimit],
+        });
+      } else {
+        const cats = ["characters", "movies", "animals", "objects", "places", "brands", "food", "anything"];
+        const perCat = allAttrs.length > 0 ? 6 : Math.ceil(safeLimit / cats.length);
+        for (const c of cats) {
+          stmts.push({
+            sql: "SELECT entity_json FROM kb_entities WHERE category = ? ORDER BY popularity DESC LIMIT ?",
+            args: [c, perCat],
+          });
+        }
+      }
+
+      const outputs = await this.turso.executeBatch(stmts);
+      const valid = [];
+      const seen = new Set();
+      for (const out of outputs || []) {
+        for (const row of out?.rows || []) {
+          try {
+            const parsed = JSON.parse(row.entity_json);
+            if (!parsed?.id || seen.has(parsed.id)) continue;
+            if (!validateStoredEntity(parsed, targetCat).valid) continue;
+            seen.add(parsed.id);
+            valid.push(parsed);
+          } catch {
+            // Skip corrupt JSON
+          }
+        }
+      }
+
+      if (valid.length > 0 && this.knowledgeBase?.storage?.saveMany) {
+        this.knowledgeBase.storage.saveMany(valid);
+      }
+      if (this.turnQueryCache.size >= 80) {
+        const oldest = this.turnQueryCache.keys().next().value;
+        if (oldest) this.turnQueryCache.delete(oldest);
+      }
+      this.turnQueryCache.set(cacheSig, { ts: Date.now(), entities: valid });
+      return valid.filter((e) => !excludeIds.includes(e.id));
+    } catch {
+      return [];
+    }
+  }
+
+  async searchAliasRemote(query, category = "anything", limit = 6) {
+    if (!this.enabled || !query) return [];
+    const qKey = normalizeKey(query);
+    if (!qKey) return [];
+    const targetCat = category && category !== "anything" ? category : null;
+    try {
+      await this.initRemote();
+      const res = await this.turso.execute(
+        targetCat
+          ? `SELECT DISTINCT e.entity_json
+             FROM kb_alias_index a
+             INNER JOIN kb_entities e ON e.id = a.entity_id
+             WHERE a.alias_key = ? AND a.category = ?
+             LIMIT ?`
+          : `SELECT DISTINCT e.entity_json
+             FROM kb_alias_index a
+             INNER JOIN kb_entities e ON e.id = a.entity_id
+             WHERE a.alias_key = ?
+             LIMIT ?`,
+        targetCat ? [qKey, targetCat, limit] : [qKey, limit]
+      );
+      const found = [];
+      for (const row of res?.rows || []) {
+        try {
+          const parsed = JSON.parse(row.entity_json);
+          if (validateStoredEntity(parsed, targetCat).valid) {
+            found.push(parsed);
+          }
+        } catch {
+          // Ignore malformed row
+        }
+      }
+      if (found.length > 0 && this.knowledgeBase?.storage?.saveMany) {
+        this.knowledgeBase.storage.saveMany(found);
+      }
+      return found;
+    } catch {
+      return [];
+    }
+  }
+
+  async pushKnowledgeBatch(entities = [], { includeIndexes = true } = {}) {
+    if (!this.enabled || !Array.isArray(entities) || entities.length === 0) return true;
+    const nowIso = new Date().toISOString();
+    const stmts = this._buildEntityUpsertStatements(entities, nowIso, {
+      includeIndexes,
+      maxCount: entities.length,
+    });
+    if (stmts.length === 0) return true;
+    try {
+      await this.initRemote();
+      // Keep each Turso HTTP pipeline batch well under 400 statements
+      for (let i = 0; i < stmts.length; i += 250) {
+        await this.turso.executeBatch(stmts.slice(i, i + 250));
+      }
+      this._recordOutcome(true);
+      return true;
+    } catch (error) {
+      this._recordOutcome(false, error);
+      return false;
+    }
+  }
+
+  async pushMarginalsToRemote(knowledgeBase) {
+    if (!this.enabled || !knowledgeBase?.storage?.database) return false;
+    const rows = knowledgeBase.storage.database
+      .prepare("SELECT * FROM question_marginals")
+      .all();
+    if (rows.length === 0) return true;
+    const nowIso = new Date().toISOString();
+    const stmts = rows.map((r) => ({
+      sql: `INSERT OR REPLACE INTO kb_question_marginals (
+        category, attribute, true_count, false_count, pop_true, pop_false, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        r.category,
+        r.attribute,
+        Number(r.true_count || 0),
+        Number(r.false_count || 0),
+        Number(r.pop_true || 0),
+        Number(r.pop_false || 0),
+        r.updated_at || nowIso,
+      ],
+    }));
+    try {
+      await this.initRemote();
+      for (let i = 0; i < stmts.length; i += 250) {
+        await this.turso.executeBatch(stmts.slice(i, i + 250));
+      }
+      this.remoteMarginalsCache.clear();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async quarantineInvalidRemoteEntities() {
+    if (!this.enabled) return { checked: 0, removed: 0 };
+    await this.initRemote();
+    const res = await this.turso.execute(
+      "SELECT id, label, category, entity_json FROM kb_entities WHERE id NOT LIKE 'wd_%' LIMIT 500"
+    );
+    const badIds = [];
+    for (const row of res?.rows || []) {
+      try {
+        const parsed = JSON.parse(row.entity_json);
+        if (!validateStoredEntity(parsed, row.category).valid) {
+          badIds.push(row.id);
+        }
+      } catch {
+        badIds.push(row.id);
+      }
+    }
+    if (badIds.length > 0) {
+      const stmts = [];
+      for (const id of badIds) {
+        stmts.push({ sql: "DELETE FROM kb_entities WHERE id = ?", args: [id] });
+        stmts.push({ sql: "DELETE FROM kb_attribute_index WHERE entity_id = ?", args: [id] });
+        stmts.push({ sql: "DELETE FROM kb_alias_index WHERE entity_id = ?", args: [id] });
+      }
+      await this.turso.executeBatch(stmts);
+    }
+    return { checked: (res?.rows || []).length, removed: badIds.length };
   }
 
   async pushDiscoveredKnowledge({
@@ -288,7 +659,8 @@ export class TursoKnowledgeSync {
     const nowIso = new Date().toISOString();
     const stmts = this._buildEntityUpsertStatements(
       entities.filter((e) => !String(e?.id || "").startsWith("seed_") || e?.metadata?.hasLearnedFacts),
-      nowIso
+      nowIso,
+      { includeIndexes: true, maxCount: 12 }
     );
 
     if (includeDiscoveryCache && typeof this.exportDiscoveryCacheFn === "function") {

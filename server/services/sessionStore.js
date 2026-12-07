@@ -100,7 +100,12 @@ export class GameStore {
         score_submitted INTEGER NOT NULL DEFAULT 0,
         locked_until TEXT,
         created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL
+        expires_at TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        active_turn_id TEXT,
+        active_question_id TEXT,
+        question_history_json TEXT NOT NULL DEFAULT '[]',
+        request_log_json TEXT NOT NULL DEFAULT '[]'
       );
     `);
 
@@ -113,14 +118,21 @@ export class GameStore {
     }
 
     const sessionCols = this.db.prepare("PRAGMA table_info(sessions)").all();
-    if (!sessionCols.some((c) => c.name === "engine_state_json")) {
-      this.db.exec("ALTER TABLE sessions ADD COLUMN engine_state_json TEXT NOT NULL DEFAULT '{}'");
-    }
-    if (!sessionCols.some((c) => c.name === "current_attribute")) {
-      this.db.exec("ALTER TABLE sessions ADD COLUMN current_attribute TEXT");
-    }
-    if (!sessionCols.some((c) => c.name === "locked_until")) {
-      this.db.exec("ALTER TABLE sessions ADD COLUMN locked_until TEXT");
+    const sessionColSet = new Set(sessionCols.map((c) => c.name));
+    const missingLocalCols = [
+      ["engine_state_json", "TEXT NOT NULL DEFAULT '{}'"],
+      ["current_attribute", "TEXT"],
+      ["locked_until", "TEXT"],
+      ["revision", "INTEGER NOT NULL DEFAULT 1"],
+      ["active_turn_id", "TEXT"],
+      ["active_question_id", "TEXT"],
+      ["question_history_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["request_log_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ];
+    for (const [col, def] of missingLocalCols) {
+      if (!sessionColSet.has(col)) {
+        this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col} ${def}`);
+      }
     }
 
     this.prepareStatements();
@@ -149,8 +161,13 @@ export class GameStore {
         score_submitted,
         locked_until,
         created_at,
-        expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        expires_at,
+        revision,
+        active_turn_id,
+        active_question_id,
+        question_history_json,
+        request_log_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.getSessionStmt = this.db.prepare(`
@@ -166,16 +183,47 @@ export class GameStore {
         engine_state_json = ?,
         current_question = ?,
         current_attribute = ?,
+        active_turn_id = ?,
+        active_question_id = ?,
+        question_history_json = ?,
+        request_log_json = ?,
         pending_guess_json = ?,
         wrong_guesses = ?,
         turns_since_last_guess = ?,
         ai_calls_used = ?,
+        revision = ?,
         final_score = ?,
         revealed_answer = ?,
         score_submitted = ?,
         locked_until = ?,
         expires_at = ?
       WHERE session_id = ?
+    `);
+
+    this.updateSessionCasStmt = this.db.prepare(`
+      UPDATE sessions SET
+        status = ?,
+        answers_json = ?,
+        rejected_guesses_json = ?,
+        undo_stack_json = ?,
+        engine_state_json = ?,
+        current_question = ?,
+        current_attribute = ?,
+        active_turn_id = ?,
+        active_question_id = ?,
+        question_history_json = ?,
+        request_log_json = ?,
+        pending_guess_json = ?,
+        wrong_guesses = ?,
+        turns_since_last_guess = ?,
+        ai_calls_used = ?,
+        revision = ?,
+        final_score = ?,
+        revealed_answer = ?,
+        score_submitted = ?,
+        locked_until = NULL,
+        expires_at = ?
+      WHERE session_id = ? AND revision = ?
     `);
 
     this.deleteExpiredStmt = this.db.prepare(`
@@ -352,10 +400,39 @@ export class GameStore {
           score_submitted INTEGER NOT NULL DEFAULT 0,
           locked_until TEXT,
           created_at TEXT NOT NULL,
-          expires_at TEXT NOT NULL
+          expires_at TEXT NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 1,
+          active_turn_id TEXT,
+          active_question_id TEXT,
+          question_history_json TEXT NOT NULL DEFAULT '[]',
+          request_log_json TEXT NOT NULL DEFAULT '[]'
         )`,
       },
       ]);
+
+      const remoteInfo = await this.turso.execute(
+        "SELECT name FROM pragma_table_info('sessions')"
+      );
+      const existingRemoteCols = new Set((remoteInfo?.rows || []).map((r) => r.name));
+      // When empty (e.g., unit mock without pragma_table_info support), skip ALTER
+      if (existingRemoteCols.size > 0) {
+        const requiredRemoteCols = [
+          ["revision", "INTEGER NOT NULL DEFAULT 1"],
+          ["active_turn_id", "TEXT"],
+          ["active_question_id", "TEXT"],
+          ["question_history_json", "TEXT NOT NULL DEFAULT '[]'"],
+          ["request_log_json", "TEXT NOT NULL DEFAULT '[]'"],
+        ];
+        const alterStmts = requiredRemoteCols
+          .filter(([col]) => !existingRemoteCols.has(col))
+          .map(([col, def]) => ({
+            sql: `ALTER TABLE sessions ADD COLUMN ${col} ${def}`,
+          }));
+        if (alterStmts.length > 0) {
+          await this.turso.executeBatch(alterStmts);
+        }
+      }
+
       this.remoteReady = true;
       this._recordRemoteOutcome(true);
       return true;
@@ -366,7 +443,7 @@ export class GameStore {
   }
 
   async syncSessionFromRemote(sessionId) {
-    if (!this.turso?.enabled || !sessionId) return;
+    if (!this.turso?.enabled || !sessionId) return null;
     try {
       await this.initRemote();
       const res = await this.turso.execute(
@@ -375,7 +452,17 @@ export class GameStore {
       );
       this._recordRemoteOutcome(true);
       const row = res?.rows?.[0];
-      if (!row) return;
+      if (!row) return null;
+
+      const localRow = this.getSessionStmt.get(sessionId);
+      const remoteRev = Number(row.revision || 1);
+      const localRev = Number(localRow?.revision || 0);
+      if (localRow && localRev > remoteRev) {
+        return this.deserializeSession(localRow);
+      }
+
+      const nowIso = new Date().toISOString();
+      const defaultExp = new Date(Date.now() + SESSION_TTL_MS).toISOString();
       this.insertSessionStmt.run(
         row.session_id,
         row.token_hash,
@@ -396,9 +483,15 @@ export class GameStore {
         row.revealed_answer || null,
         Number(row.score_submitted || 0),
         row.locked_until || null,
-        row.created_at,
-        row.expires_at
+        row.created_at || nowIso,
+        row.expires_at || defaultExp,
+        remoteRev,
+        row.active_turn_id || null,
+        row.active_question_id || null,
+        row.question_history_json || "[]",
+        row.request_log_json || "[]"
       );
+      return this.deserializeSession(this.getSessionStmt.get(sessionId));
     } catch (error) {
       this._recordRemoteOutcome(false, error);
       throw error;
@@ -418,8 +511,9 @@ export class GameStore {
           current_question, current_attribute, pending_guess_json,
           wrong_guesses, turns_since_last_guess, ai_calls_used,
           final_score, revealed_answer, score_submitted, locked_until,
-          created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          created_at, expires_at, revision, active_turn_id, active_question_id,
+          question_history_json, request_log_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.session_id,
           row.token_hash,
@@ -442,6 +536,11 @@ export class GameStore {
           row.locked_until,
           row.created_at,
           row.expires_at,
+          Number(row.revision || 1),
+          row.active_turn_id || null,
+          row.active_question_id || null,
+          row.question_history_json || "[]",
+          row.request_log_json || "[]",
         ]
       );
       this._recordRemoteOutcome(true);
@@ -548,7 +647,12 @@ export class GameStore {
       0,
       null,
       now.toISOString(),
-      expiresAt
+      expiresAt,
+      1,
+      null,
+      null,
+      "[]",
+      "[]"
     );
 
     return {
@@ -558,26 +662,48 @@ export class GameStore {
     };
   }
 
+  cloneSession(session) {
+    return structuredClone(session);
+  }
+
+  findIdempotentResponse(session, requestId = null) {
+    if (!requestId || !Array.isArray(session?.requestLog)) return null;
+    const match = session.requestLog.find((item) => item?.requestId === requestId);
+    return match?.response || null;
+  }
+
   deserializeSession(row) {
+    const parseJson = (raw, fallback) => {
+      try {
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    };
     return {
       sessionId: row.session_id,
       tokenHash: row.token_hash,
       category: row.category,
       maxQuestions: Number(row.max_questions),
       status: row.status,
-      answers: JSON.parse(row.answers_json),
-      rejectedGuesses: JSON.parse(row.rejected_guesses_json),
-      undoStack: JSON.parse(row.undo_stack_json),
-      engineState: row.engine_state_json ? JSON.parse(row.engine_state_json) : {},
+      answers: parseJson(row.answers_json, []),
+      rejectedGuesses: parseJson(row.rejected_guesses_json, []),
+      undoStack: parseJson(row.undo_stack_json, []),
+      engineState: parseJson(row.engine_state_json, {}),
       currentQuestion: row.current_question,
       currentAttribute: row.current_attribute || null,
+      activeTurnId: row.active_turn_id || null,
+      activeQuestionId: row.active_question_id || null,
+      questionHistory: parseJson(row.question_history_json, []),
+      requestLog: parseJson(row.request_log_json, []),
       pendingGuess: row.pending_guess_json
-        ? JSON.parse(row.pending_guess_json)
+        ? parseJson(row.pending_guess_json, null)
         : null,
-      wrongGuesses: Number(row.wrong_guesses),
-      turnsSinceLastGuess: Number(row.turns_since_last_guess),
-      aiCallsUsed: Number(row.ai_calls_used),
-      finalScore: row.final_score !== null ? Number(row.final_score) : null,
+      wrongGuesses: Number(row.wrong_guesses || 0),
+      turnsSinceLastGuess: Number(row.turns_since_last_guess || 0),
+      aiCallsUsed: Number(row.ai_calls_used || 0),
+      revision: Number(row.revision || 1),
+      finalScore: row.final_score !== null && row.final_score !== undefined ? Number(row.final_score) : null,
       revealedAnswer: row.revealed_answer,
       scoreSubmitted: Boolean(row.score_submitted),
       lockedUntil: row.locked_until || null,
@@ -658,23 +784,192 @@ export class GameStore {
     const renewedExpiry = new Date(Date.now() + SESSION_TTL_MS).toISOString();
     this.updateSessionStmt.run(
       session.status,
-      JSON.stringify(session.answers),
-      JSON.stringify(session.rejectedGuesses),
-      JSON.stringify(session.undoStack.slice(-85)),
+      JSON.stringify(session.answers || []),
+      JSON.stringify(session.rejectedGuesses || []),
+      JSON.stringify((session.undoStack || []).slice(-85)),
       JSON.stringify(session.engineState || {}),
-      session.currentQuestion,
+      session.currentQuestion || null,
       session.currentAttribute || null,
+      session.activeTurnId || null,
+      session.activeQuestionId || null,
+      JSON.stringify(session.questionHistory || []),
+      JSON.stringify((session.requestLog || []).slice(-16)),
       session.pendingGuess ? JSON.stringify(session.pendingGuess) : null,
-      session.wrongGuesses,
-      session.turnsSinceLastGuess,
-      session.aiCallsUsed,
-      session.finalScore,
-      session.revealedAnswer,
+      Number(session.wrongGuesses || 0),
+      Number(session.turnsSinceLastGuess || 0),
+      Number(session.aiCallsUsed || 0),
+      Number(session.revision || 1),
+      session.finalScore ?? null,
+      session.revealedAnswer || null,
       session.scoreSubmitted ? 1 : 0,
       session.lockedUntil || null,
       renewedExpiry,
       session.sessionId
     );
+  }
+
+  /**
+   * Optimistically commits an updated session snapshot checking `expectedRevision`
+   * against Turso (authoritative in serverless production) and local SQLite.
+   * Prevents slow/stale lambdas from overwriting newer player answers, and resolves
+   * duplicate retries cleanly via `requestLog` idempotency.
+   */
+  async commitSessionRevision(
+    nextSession,
+    expectedRevision,
+    { requestId = null, responsePayload = null } = {}
+  ) {
+    const baseRev = Number(expectedRevision || nextSession.revision || 1);
+    nextSession.revision = baseRev + 1;
+    const renewedExpiry = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+    nextSession.expiresAt = renewedExpiry;
+
+    if (requestId && responsePayload !== null && responsePayload !== undefined) {
+      const prevLog = Array.isArray(nextSession.requestLog)
+        ? nextSession.requestLog.filter((item) => item?.requestId !== requestId)
+        : [];
+      nextSession.requestLog = [
+        ...prevLog.slice(-15),
+        {
+          requestId,
+          revision: nextSession.revision,
+          turnId: nextSession.activeTurnId || null,
+          response: responsePayload,
+          at: new Date().toISOString(),
+        },
+      ];
+    }
+
+    const answersJson = JSON.stringify(nextSession.answers || []);
+    const rejectedJson = JSON.stringify(nextSession.rejectedGuesses || []);
+    const undoJson = JSON.stringify((nextSession.undoStack || []).slice(-85));
+    const engineJson = JSON.stringify(nextSession.engineState || {});
+    const historyJson = JSON.stringify(nextSession.questionHistory || []);
+    const requestLogJson = JSON.stringify((nextSession.requestLog || []).slice(-16));
+    const pendingJson = nextSession.pendingGuess ? JSON.stringify(nextSession.pendingGuess) : null;
+
+    if (this.turso?.enabled) {
+      try {
+        await this.initRemote();
+        const res = await this.turso.execute(
+          `UPDATE sessions SET
+            status = ?,
+            answers_json = ?,
+            rejected_guesses_json = ?,
+            undo_stack_json = ?,
+            engine_state_json = ?,
+            current_question = ?,
+            current_attribute = ?,
+            active_turn_id = ?,
+            active_question_id = ?,
+            question_history_json = ?,
+            request_log_json = ?,
+            pending_guess_json = ?,
+            wrong_guesses = ?,
+            turns_since_last_guess = ?,
+            ai_calls_used = ?,
+            revision = ?,
+            final_score = ?,
+            revealed_answer = ?,
+            score_submitted = ?,
+            locked_until = NULL,
+            expires_at = ?
+          WHERE session_id = ? AND revision = ?`,
+          [
+            nextSession.status,
+            answersJson,
+            rejectedJson,
+            undoJson,
+            engineJson,
+            nextSession.currentQuestion || null,
+            nextSession.currentAttribute || null,
+            nextSession.activeTurnId || null,
+            nextSession.activeQuestionId || null,
+            historyJson,
+            requestLogJson,
+            pendingJson,
+            Number(nextSession.wrongGuesses || 0),
+            Number(nextSession.turnsSinceLastGuess || 0),
+            Number(nextSession.aiCallsUsed || 0),
+            nextSession.revision,
+            nextSession.finalScore ?? null,
+            nextSession.revealedAnswer || null,
+            nextSession.scoreSubmitted ? 1 : 0,
+            renewedExpiry,
+            nextSession.sessionId,
+            baseRev,
+          ]
+        );
+        this._recordRemoteOutcome(true);
+
+        if (Number(res?.affectedRowCount || 0) === 0) {
+          const latest = await this.syncSessionFromRemote(nextSession.sessionId);
+          const idempotent = this.findIdempotentResponse(latest, requestId);
+          if (idempotent) {
+            return { committed: false, idempotentHit: true, response: idempotent, session: latest };
+          }
+          const err = new Error("Session was updated by a newer turn. Synced latest game state.");
+          err.statusCode = 409;
+          err.code = "stale_session_revision";
+          err.latestSession = latest;
+          throw err;
+        }
+
+        // Keep local L1 cache aligned with committed authoritative Turso state
+        this.saveSession(nextSession);
+        return { committed: true, idempotentHit: false, session: nextSession };
+      } catch (error) {
+        if (error?.statusCode === 409) throw error;
+        this._recordRemoteOutcome(false, error);
+        if (process.env.VERCEL === "1") {
+          const err = new Error(
+            "Persistent remote storage unavailable (check Turso configuration or token)."
+          );
+          err.statusCode = 503;
+          throw err;
+        }
+      }
+    }
+
+    const info = this.updateSessionCasStmt.run(
+      nextSession.status,
+      answersJson,
+      rejectedJson,
+      undoJson,
+      engineJson,
+      nextSession.currentQuestion || null,
+      nextSession.currentAttribute || null,
+      nextSession.activeTurnId || null,
+      nextSession.activeQuestionId || null,
+      historyJson,
+      requestLogJson,
+      pendingJson,
+      Number(nextSession.wrongGuesses || 0),
+      Number(nextSession.turnsSinceLastGuess || 0),
+      Number(nextSession.aiCallsUsed || 0),
+      nextSession.revision,
+      nextSession.finalScore ?? null,
+      nextSession.revealedAnswer || null,
+      nextSession.scoreSubmitted ? 1 : 0,
+      renewedExpiry,
+      nextSession.sessionId,
+      baseRev
+    );
+    if (Number(info?.changes || 0) === 0) {
+      const latestRow = this.getSessionStmt.get(nextSession.sessionId);
+      const latest = latestRow ? this.deserializeSession(latestRow) : null;
+      const idempotent = this.findIdempotentResponse(latest, requestId);
+      if (idempotent) {
+        return { committed: false, idempotentHit: true, response: idempotent, session: latest };
+      }
+      const err = new Error("Session was updated by a newer turn. Synced latest game state.");
+      err.statusCode = 409;
+      err.code = "stale_session_revision";
+      err.latestSession = latest;
+      throw err;
+    }
+
+    return { committed: true, idempotentHit: false, session: nextSession };
   }
 
   recordLeaderboardFromSession({ sessionId, sessionToken, playerName }) {

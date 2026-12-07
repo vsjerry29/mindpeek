@@ -5,6 +5,11 @@ import {
   simplifyQuestionText,
   validateSimpleQuestion,
 } from "./questionLanguage.js";
+import {
+  canonicalizeAttributeKey,
+  GEOGRAPHY_TREE,
+  getGeographyLevel,
+} from "./questionRegistry.js";
 
 const ATTRIBUTE_RULES = {
   // Universal / Anything top-level dimensions (fictional never implies non-human species!)
@@ -117,6 +122,14 @@ const ATTRIBUTE_RULES = {
       "beverage",
       "cooked_hot",
       "baked_bread_pastry",
+      "eaten_cold",
+      "contains_cheese",
+      "soup_or_stew",
+      "deep_fried",
+      "seafood_dish",
+      "vegetarian_friendly",
+      "breakfast_food",
+      "dessert_item",
       "apparel_brand",
       "tech_brand",
       "food_brand",
@@ -391,6 +404,93 @@ const ATTRIBUTE_RULES = {
     priority: 0.89,
     answerability: 0.92,
   },
+  origin_italy: {
+    question: "Is it from Italy?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["movies", "characters", "places", "brands", "food", "anything"],
+    priority: 0.88,
+    answerability: 0.94,
+    implies: ["origin_europe"],
+    requires: { origin_europe: ["YES", "PROBABLY_YES", undefined] },
+  },
+  origin_spain: {
+    question: "Is it from Spain?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["movies", "characters", "places", "brands", "food", "anything"],
+    priority: 0.87,
+    answerability: 0.93,
+    implies: ["origin_europe"],
+    requires: { origin_europe: ["YES", "PROBABLY_YES", undefined] },
+  },
+  origin_russia: {
+    question: "Is it from Russia?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters", "places", "movies", "food", "anything"],
+    priority: 0.87,
+    answerability: 0.93,
+    implies: ["origin_europe"],
+    requires: { origin_europe: ["YES", "PROBABLY_YES", undefined] },
+  },
+  origin_china: {
+    question: "Is it from China?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters", "places", "movies", "brands", "food", "animals", "anything"],
+    priority: 0.9,
+    answerability: 0.94,
+    implies: ["origin_east_asia", "origin_asia"],
+    requires: {
+      origin_asia: ["YES", "PROBABLY_YES", undefined],
+      origin_east_asia: ["YES", "PROBABLY_YES", undefined],
+    },
+  },
+  origin_brazil: {
+    question: "Is it from Brazil?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters", "places", "movies", "food", "animals"],
+    priority: 0.87,
+    answerability: 0.93,
+    implies: ["origin_south_america"],
+    requires: { origin_south_america: ["YES", "PROBABLY_YES", undefined] },
+  },
+  origin_mexico: {
+    question: "Is it from Mexico?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters", "places", "movies", "food"],
+    priority: 0.86,
+    answerability: 0.93,
+    implies: ["origin_north_america"],
+    requires: { origin_north_america: ["YES", "PROBABLY_YES", undefined] },
+  },
+  origin_australia: {
+    question: "Is it from Australia?",
+    topic: "geography",
+    cluster: "origin_country",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["characters", "places", "movies", "animals", "brands", "food"],
+    priority: 0.87,
+    answerability: 0.94,
+    implies: ["origin_oceania"],
+    requires: { origin_oceania: ["YES", "PROBABLY_YES", undefined] },
+  },
 
   // Story setting & filming location (strictly movies/shows — never ask a real person where their story happens)
   set_in_india: {
@@ -591,6 +691,22 @@ const ATTRIBUTE_RULES = {
     answerability: 0.94,
     requires: { human: ["YES", "PROBABLY_YES"] },
     implies: ["human"],
+  },
+  head_of_state: {
+    question: "Is your character a current president or prime minister?",
+    topic: "career",
+    cluster: "career_politics_role",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["characters"],
+    priority: 0.85,
+    answerability: 0.91,
+    requires: {
+      human: ["YES", "PROBABLY_YES"],
+      fictional: ["NO", undefined],
+      politician: ["YES", "PROBABLY_YES"],
+    },
+    implies: ["politician", "human"],
   },
   writer: {
     question: "Is your character a writer or author?",
@@ -1899,6 +2015,86 @@ const ATTRIBUTE_RULES = {
     priority: 0.86,
     answerability: 0.94,
   },
+  eaten_cold: {
+    question: "Is this food usually served cold?",
+    topic: "preparation",
+    cluster: "food_temperature",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.85,
+    answerability: 0.93,
+  },
+  contains_cheese: {
+    question: "Does it usually have cheese in it?",
+    topic: "ingredients",
+    cluster: "food_ingredients",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.86,
+    answerability: 0.95,
+  },
+  soup_or_stew: {
+    question: "Is it a soup or stew?",
+    topic: "format",
+    cluster: "food_format",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.85,
+    answerability: 0.96,
+  },
+  deep_fried: {
+    question: "Is it usually deep-fried?",
+    topic: "preparation",
+    cluster: "food_preparation",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.84,
+    answerability: 0.92,
+  },
+  seafood_dish: {
+    question: "Does it usually have fish or seafood?",
+    topic: "ingredients",
+    cluster: "food_protein",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.85,
+    answerability: 0.95,
+  },
+  vegetarian_friendly: {
+    question: "Is this dish usually vegetarian?",
+    topic: "ingredients",
+    cluster: "food_diet",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.87,
+    answerability: 0.93,
+  },
+  breakfast_food: {
+    question: "Do people often eat it for breakfast?",
+    topic: "format",
+    cluster: "food_meal",
+    tier: "narrow",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.84,
+    answerability: 0.91,
+  },
+  dessert_item: {
+    question: "Is it usually eaten as a dessert?",
+    topic: "taste",
+    cluster: "food_course",
+    tier: "sub_category",
+    difficulty: "simple",
+    categories: ["food"],
+    priority: 0.88,
+    answerability: 0.96,
+  },
   founded_before_1970: {
     question: "Was this brand started before 1970?",
     topic: "era",
@@ -2038,14 +2234,12 @@ export const CATEGORY_REASONING_DIMENSIONS = {
   anything: ["identity", "format", "medium", "geography", "language", "mechanism", "taxonomy", "scale", "industry", "taste"],
 };
 
-const CONTINENT_TO_COUNTRIES = {
-  origin_north_america: ["origin_us", "origin_canada"],
-  origin_europe: ["origin_uk", "origin_france", "origin_germany", "origin_nordic", "portuguese"],
-  origin_asia: ["origin_india", "origin_south_india", "origin_east_asia", "origin_japan", "origin_korea", "origin_south_korea", "origin_sri_lanka", "origin_singapore"],
-  origin_south_america: ["argentine"],
-  origin_africa: [],
-  origin_oceania: [],
-};
+const CONTINENT_TO_COUNTRIES = Object.fromEntries(
+  Object.entries(GEOGRAPHY_TREE.continents).map(([cont, info]) => [
+    cont,
+    [...new Set([...(info.subregions || []), ...(info.countries || []), ...(cont === "origin_asia" ? ["origin_south_korea"] : [])])],
+  ])
+);
 
 const COUNTRY_TO_CONTINENT = {};
 for (const [continent, countries] of Object.entries(CONTINENT_TO_COUNTRIES)) {
@@ -2143,7 +2337,7 @@ export function getCategoryAttributes(category = "anything", extraAttributes = [
 function normalizeKnownMap(knownAttributes = {}) {
   const out = {};
   for (const [rawKey, v] of Object.entries(knownAttributes || {})) {
-    const k = rawKey === "origin_south_korea" ? "origin_korea" : rawKey;
+    const k = canonicalizeAttributeKey(rawKey) || rawKey;
     const boolVal = normalizeBoolean(v);
     if (boolVal === true) out[k] = "YES";
     else if (boolVal === false) out[k] = "NO";
@@ -2198,7 +2392,8 @@ function satisfiesRequirement(expandedKnown, attribute, allowedAnswers) {
   return allowedAnswers.includes(answer);
 }
 
-export function meetsRequirements(attribute, knownAttributes = {}, category = "anything") {
+export function meetsRequirements(rawAttribute, knownAttributes = {}, category = "anything") {
+  const attribute = canonicalizeAttributeKey(rawAttribute) || rawAttribute;
   const expanded = propagateImplications(knownAttributes);
   if (
     attribute === "male" &&
@@ -2222,6 +2417,14 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
     return false;
   }
 
+  // Non-humans should not be asked person birthplace/residence predicates
+  if (
+    (attribute.startsWith("birthplace_") || attribute.startsWith("residence_")) &&
+    expanded.human === "NO"
+  ) {
+    return false;
+  }
+
   // Category-universal child constraints when parent domain is ruled out
   if (
     expanded.animal === "NO" &&
@@ -2241,6 +2444,18 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
       "nocturnal",
       "larger_than_dog",
       "can_fly",
+      "lays_eggs",
+      "venomous_poisonous",
+      "distinctive_nose_snout",
+      "lives_in_groups",
+      "stripes_spots",
+      "has_tail",
+      "has_four_legs",
+      "farm_animal",
+      "climbs_trees",
+      "lives_cold_places",
+      "forest_jungle",
+      "fast_runner_swimmer",
     ].includes(attribute)
   ) {
     return false;
@@ -2258,6 +2473,12 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
       "measuring_tool",
       "construction_tool",
       "kitchen_item",
+      "wooden",
+      "sharp_blade",
+      "writing_reading",
+      "keeps_time",
+      "optical_lens",
+      "outdoor_gear_item",
     ].includes(attribute)
   ) {
     return false;
@@ -2269,25 +2490,95 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
     return false;
   }
 
-  // Geographic mutual-exclusion suppression:
-  // Once abstract_concept is confirmed YES, geographic countries/origins do not apply.
+  // Geographic & physical domain suppression:
+  // Once an abstract/scientific/psychological concept is confirmed YES, physical place, food,
+  // brand, media, and geography traits do not apply.
   if (
-    expanded.abstract_concept === "YES" &&
-    (attribute.startsWith("origin_") ||
+    expanded.abstract_concept === "YES" ||
+    expanded.scientific_phenomenon === "YES" ||
+    expanded.psychological_effect === "YES"
+  ) {
+    if (
+      attribute.startsWith("origin_") ||
+      attribute.startsWith("birthplace_") ||
+      attribute.startsWith("residence_") ||
       attribute === "multi_origin" ||
       attribute === "argentine" ||
-      attribute === "portuguese")
-  ) {
-    return false;
+      attribute === "portuguese" ||
+      [
+        "coastal_sea",
+        "warm_tropical",
+        "cold_climate",
+        "desert_dry",
+        "snow_winter",
+        "near_major_river",
+        "religious_site",
+        "popular_tourist_spot",
+        "island_place",
+        "capital_city",
+        "big_population",
+        "sovereign_country",
+        "city",
+        "landmark",
+        "water_body",
+        "sweet",
+        "savory",
+        "spicy",
+        "beverage",
+        "contains_meat",
+        "contains_dairy",
+        "cooked_hot",
+        "fermented",
+        "baked_bread_pastry",
+        "has_rice",
+        "has_noodles_pasta",
+        "street_food",
+        "eaten_with_hands",
+        "eaten_cold",
+        "contains_cheese",
+        "soup_or_stew",
+        "deep_fried",
+        "seafood_dish",
+        "vegetarian_friendly",
+        "breakfast_food",
+        "dessert_item",
+        "tv_series",
+        "movie",
+        "animated",
+        "tech_brand",
+        "apparel_brand",
+        "food_brand",
+        "automotive_brand",
+        "outdoor_gear",
+        "watch_jewelry",
+        "luxury_segment",
+      ].includes(attribute)
+    ) {
+      return false;
+    }
   }
 
-  // Once a continent or specific single country is confirmed YES (without multi_origin),
-  // suppress unrelated continents and countries in different continents.
+  // Enforce hierarchical geography: if parent continent/subregion was rejected ("NO"),
+  // suppress all children; if a continent or single country is confirmed ("YES"/"PROBABLY_YES")
+  // without multi_origin, suppress unrelated continents/countries.
+  const geo = getGeographyLevel(attribute);
+  if (geo) {
+    if (geo.continent && expanded[geo.continent] === "NO") {
+      return false;
+    }
+    if (geo.subregion && expanded[geo.subregion] === "NO") {
+      return false;
+    }
+    if (geo.parent && expanded[geo.parent] === "NO") {
+      return false;
+    }
+  }
+
   const multiOrigin =
     expanded.multi_origin === "YES" || expanded.multi_origin === "PROBABLY_YES";
   if (!multiOrigin) {
     const confirmedContinents = Object.keys(CONTINENT_TO_COUNTRIES).filter(
-      (c) => expanded[c] === "YES"
+      (c) => expanded[c] === "YES" || expanded[c] === "PROBABLY_YES"
     );
     const confirmedCountries = Object.keys(COUNTRY_TO_CONTINENT).filter(
       (c) => expanded[c] === "YES"
@@ -2299,8 +2590,8 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
       }
     }
 
-    const parentContinent = COUNTRY_TO_CONTINENT[attribute];
-    if (parentContinent) {
+    const parentContinent = COUNTRY_TO_CONTINENT[attribute] || geo?.continent || null;
+    if (parentContinent && attribute !== parentContinent) {
       if (confirmedCountries.length > 0 && !confirmedCountries.includes(attribute)) {
         const isValidSubregionOfConfirmed =
           (attribute === "origin_south_india" && confirmedCountries.includes("origin_india")) ||
@@ -2308,7 +2599,9 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
             (confirmedCountries.includes("origin_japan") ||
               confirmedCountries.includes("origin_korea") ||
               confirmedCountries.includes("origin_china")));
-        if (!isValidSubregionOfConfirmed) return false;
+        const isConfirmedParentCountryOfSubregion =
+          GEOGRAPHY_TREE.subregions[attribute]?.countries?.some((c) => confirmedCountries.includes(c));
+        if (!isValidSubregionOfConfirmed && !isConfirmedParentCountryOfSubregion) return false;
       }
       if (
         confirmedContinents.length > 0 &&
@@ -2332,7 +2625,8 @@ export function meetsRequirements(attribute, knownAttributes = {}, category = "a
   return true;
 }
 
-export function isRedundant(attribute, knownAttributes = {}) {
+export function isRedundant(rawAttribute, knownAttributes = {}) {
+  const attribute = canonicalizeAttributeKey(rawAttribute) || rawAttribute;
   const expanded = propagateImplications(knownAttributes);
   if (expanded[attribute]) {
     return true;

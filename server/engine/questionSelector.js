@@ -234,7 +234,11 @@ export function evaluateQuestionInformationGain(
     reliability
   );
 
-  const depth1Gain = Math.max(0, currentEntropy - split.expectedEntropy);
+  // Attenuate information gain if known coverage across plausible probability mass is tiny
+  // so sparse trivia tagged on 1-2 candidates does not hijack early filtering.
+  const rawGain = Math.max(0, currentEntropy - split.expectedEntropy);
+  const coverageTrust = knownMass <= 0 ? 0 : Math.min(1, Math.max(0.18, knownMass / 0.25));
+  const depth1Gain = rawGain * coverageTrust;
   let lookaheadGain = depth1Gain;
 
   if (

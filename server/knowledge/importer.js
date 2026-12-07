@@ -53,6 +53,18 @@ export class KnowledgeBase {
     return this.storage.queryCandidates(options);
   }
 
+  recomputeMarginals() {
+    return this.storage.recomputeMarginals();
+  }
+
+  getQuestionMarginals(category) {
+    return this.storage.getQuestionMarginals(category);
+  }
+
+  getCoverageStats() {
+    return this.storage.getCoverageStats();
+  }
+
   recordCompletedGame(payload) {
     return this.storage.recordCompletedGame(payload);
   }

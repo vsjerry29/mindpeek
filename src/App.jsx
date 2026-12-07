@@ -8,6 +8,38 @@ import { LeaderboardScreen } from "./components/screens/LeaderboardScreen.jsx";
 import { ResultsScreen } from "./components/screens/ResultsScreen.jsx";
 import { MAX_QUESTIONS } from "./data/categories.js";
 
+const ACTIVE_SESSION_STORAGE_KEY = "mindpeek-active-session-v5";
+
+function createRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function saveSessionCreds(creds) {
+  try {
+    if (!creds?.sessionId || !creds?.sessionToken) {
+      window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(creds));
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function loadSessionCreds() {
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.sessionId && parsed?.sessionToken ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchJsonSafe(url, options = {}) {
   const response = await fetch(url, options);
   const text = await response.text();
@@ -20,7 +52,10 @@ async function fetchJsonSafe(url, options = {}) {
     }
   }
   if (!response.ok) {
-    throw new Error(data?.error || `Server error (${response.status})`);
+    const err = new Error(data?.error || `Server error (${response.status})`);
+    err.status = response.status;
+    err.data = data;
+    throw err;
   }
   if (!data || typeof data !== "object") {
     throw new Error("Invalid server response.");
@@ -47,10 +82,17 @@ function reactionFromAnswer(answer) {
 
 export default function App() {
   const [theme, setTheme] = useState(getInitialTheme);
-  const [screen, setScreen] = useState("home");
+  const [screen, setScreen] = useState(() =>
+    loadSessionCreds() ? "gameplay" : "home"
+  );
 
   const [category, setCategory] = useState("anything");
-  const [sessionAuth, setSessionAuth] = useState(null);
+  const [sessionAuth, setSessionAuth] = useState(() => loadSessionCreds());
+  const [turnMeta, setTurnMeta] = useState({
+    turnId: null,
+    questionId: null,
+    revision: 1,
+  });
   const [question, setQuestion] = useState("");
   const [questionNumber, setQuestionNumber] = useState(1);
   const [maxQuestions, setMaxQuestions] = useState(MAX_QUESTIONS);
@@ -64,7 +106,7 @@ export default function App() {
   const [roundScore, setRoundScore] = useState(null);
   const [diagnostics, setDiagnostics] = useState(null);
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(loadSessionCreds()));
   const [error, setError] = useState("");
   const [pendingRetry, setPendingRetry] = useState(null);
 
@@ -112,6 +154,124 @@ export default function App() {
     }
   }, []);
 
+  const applyServerTurnPayload = useCallback(
+    (data, preferredMood = "curious") => {
+      if (data.sessionId && data.sessionToken) {
+        const nextCreds = {
+          sessionId: data.sessionId,
+          sessionToken: data.sessionToken,
+        };
+        setSessionAuth(nextCreds);
+        saveSessionCreds(nextCreds);
+      }
+      if (data.category) {
+        setCategory(data.category);
+      }
+      setTurnMeta((prev) => ({
+        turnId: data.turnId ?? null,
+        questionId: data.questionId ?? null,
+        revision: typeof data.revision === "number" ? data.revision : prev.revision,
+      }));
+      if (typeof data.maxQuestions === "number") {
+        setMaxQuestions(data.maxQuestions);
+      }
+      if (import.meta.env.DEV && data.diagnostics) {
+        setDiagnostics(data.diagnostics);
+      }
+
+      if (data.status === "won") {
+        setWon(true);
+        setUncertainStop(false);
+        setQuestionsAsked(Number(data.questionsAsked || 1));
+        setWrongGuesses(Number(data.wrongGuesses || 0));
+        setRoundScore(Number(data.score ?? 0));
+        if (data.guess) setCurrentGuess(data.guess);
+        setMascotMood("celebrate");
+        setCanUndo(false);
+        setScreen("results");
+        return true;
+      }
+
+      if (data.status === "lost" || data.status === "uncertain") {
+        setWon(false);
+        setUncertainStop(data.status === "uncertain" || Boolean(data.uncertain));
+        setQuestionsAsked(Number(data.questionsAsked || 0));
+        setWrongGuesses(Number(data.wrongGuesses || 0));
+        setRoundScore(Number(data.score ?? 180));
+        setMascotMood("stumped");
+        setCanUndo(false);
+        setScreen("results");
+        return true;
+      }
+
+      if (typeof data.questionNumber === "number") {
+        setQuestionNumber(data.questionNumber);
+      }
+      if (typeof data.questionsAsked === "number") {
+        setQuestionsAsked(data.questionsAsked);
+        setCanUndo(
+          typeof data.canUndo === "boolean" ? data.canUndo : data.questionsAsked > 0
+        );
+      }
+      if (typeof data.wrongGuesses === "number") {
+        setWrongGuesses(data.wrongGuesses);
+      }
+
+      if (data.type === "guess" && (data.guess || data.status === "awaiting_guess_confirm")) {
+        setCurrentGuess(data);
+        setMascotMood("eureka");
+        setScreen("guessing");
+        return true;
+      }
+      if (data.question) {
+        setQuestion(data.question);
+        setCurrentGuess(null);
+        setMascotMood(
+          data.questionsAsked ? data.reaction || preferredMood : "curious"
+        );
+        setScreen("gameplay");
+        return true;
+      }
+      return false;
+    },
+    []
+  );
+
+  useEffect(() => {
+    const savedCreds = loadSessionCreds();
+    if (!savedCreds) return;
+
+    let cancelled = false;
+    const headers = { "Content-Type": "application/json" };
+    if (import.meta.env.DEV) {
+      headers["x-mindpeek-dev"] = "1";
+    }
+    fetchJsonSafe("/api/game/resume", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(savedCreds),
+      signal: AbortSignal.timeout(8000),
+    })
+      .then((data) => {
+        if (cancelled) return;
+        setSessionAuth(savedCreds);
+        applyServerTurnPayload(data, "curious");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        saveSessionCreds(null);
+        setSessionAuth(null);
+        setScreen("home");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyServerTurnPayload]);
+
   const executeSessionCall = useCallback(
     async ({ endpoint, body, preferredMood = "curious", retryMeta }) => {
       if (inFlightRef.current) return;
@@ -141,71 +301,17 @@ export default function App() {
 
         if (requestIdRef.current !== myRequestId) return;
 
-        if (data.sessionId && data.sessionToken) {
-          setSessionAuth({
-            sessionId: data.sessionId,
-            sessionToken: data.sessionToken,
-          });
-        }
-        if (typeof data.maxQuestions === "number") {
-          setMaxQuestions(data.maxQuestions);
-        }
-        if (import.meta.env.DEV && data.diagnostics) {
-          setDiagnostics(data.diagnostics);
-        }
-
-        if (data.status === "won") {
-          setWon(true);
-          setUncertainStop(false);
-          setQuestionsAsked(Number(data.questionsAsked || 1));
-          setWrongGuesses(Number(data.wrongGuesses || 0));
-          setRoundScore(Number(data.score ?? 0));
-          if (data.guess) setCurrentGuess(data.guess);
-          setMascotMood("celebrate");
-          setCanUndo(false);
-          setScreen("results");
-          return;
-        }
-
-        if (data.status === "lost" || data.status === "uncertain") {
-          setWon(false);
-          setUncertainStop(data.status === "uncertain" || Boolean(data.uncertain));
-          setQuestionsAsked(Number(data.questionsAsked || 0));
-          setWrongGuesses(Number(data.wrongGuesses || 0));
-          setRoundScore(Number(data.score ?? 180));
-          setMascotMood("stumped");
-          setCanUndo(false);
-          setScreen("results");
-          return;
-        }
-
-        if (typeof data.questionNumber === "number") {
-          setQuestionNumber(data.questionNumber);
-        }
-        if (typeof data.questionsAsked === "number") {
-          setQuestionsAsked(data.questionsAsked);
-          setCanUndo(data.questionsAsked > 0);
-        }
-        if (typeof data.wrongGuesses === "number") {
-          setWrongGuesses(data.wrongGuesses);
-        }
-
-        if (data.type === "guess" && data.guess) {
-          setCurrentGuess(data);
-          setMascotMood("eureka");
-          setScreen("guessing");
-        } else if (data.question) {
-          setQuestion(data.question);
-          setCurrentGuess(null);
-          setMascotMood(
-            data.questionsAsked ? data.reaction || preferredMood : "curious"
-          );
-          setScreen("gameplay");
-        } else {
+        const applied = applyServerTurnPayload(data, preferredMood);
+        if (!applied) {
           throw new Error("Zeeckoo returned an unexpected turn payload.");
         }
       } catch (err) {
         if (requestIdRef.current !== myRequestId) return;
+        if (err?.status === 409 && err?.data?.currentState) {
+          applyServerTurnPayload(err.data.currentState, "pondering");
+          setError("");
+          return;
+        }
         const msg =
           err?.name === "AbortError"
             ? "Request timed out. Let's try again."
@@ -221,12 +327,14 @@ export default function App() {
         }
       }
     },
-    [abortActiveRequest]
+    [abortActiveRequest, applyServerTurnPayload]
   );
 
   const resetGameState = useCallback(() => {
     abortActiveRequest();
+    saveSessionCreds(null);
     setSessionAuth(null);
+    setTurnMeta({ turnId: null, questionId: null, revision: 1 });
     setQuestion("");
     setQuestionNumber(1);
     setMaxQuestions(MAX_QUESTIONS);
@@ -263,11 +371,13 @@ export default function App() {
   const handleStartCategoryRound = useCallback(() => {
     resetGameState();
     setScreen("gameplay");
+    const requestId = createRequestId();
+    const body = { category, requestId };
     executeSessionCall({
       endpoint: "/api/game/start",
-      body: { category },
+      body,
       preferredMood: "curious",
-      retryMeta: { kind: "start", category },
+      retryMeta: { kind: "start", endpoint: "/api/game/start", body, preferredMood: "curious" },
     });
   }, [category, executeSessionCall, resetGameState]);
 
@@ -277,54 +387,72 @@ export default function App() {
 
       const nextMood = reactionFromAnswer(answerText);
       setMascotMood(nextMood);
+      const requestId = createRequestId();
+      const body = {
+        sessionId: sessionAuth.sessionId,
+        sessionToken: sessionAuth.sessionToken,
+        answer: answerText,
+        turnId: turnMeta.turnId,
+        questionId: turnMeta.questionId,
+        revision: turnMeta.revision,
+        requestId,
+      };
 
       executeSessionCall({
         endpoint: "/api/game/answer",
-        body: {
-          sessionId: sessionAuth.sessionId,
-          sessionToken: sessionAuth.sessionToken,
-          answer: answerText,
-        },
+        body,
         preferredMood: nextMood,
-        retryMeta: { kind: "answer", answerText, preferredMood: nextMood },
+        retryMeta: {
+          kind: "answer",
+          endpoint: "/api/game/answer",
+          body,
+          preferredMood: nextMood,
+        },
       });
     },
-    [executeSessionCall, loading, question, sessionAuth]
+    [executeSessionCall, loading, question, sessionAuth, turnMeta]
   );
 
   const handleUndo = useCallback(async () => {
     if (loading || inFlightRef.current || !canUndo || !sessionAuth) return;
 
+    abortActiveRequest();
+    const myRequestId = requestIdRef.current;
     inFlightRef.current = true;
     setLoading(true);
     setError("");
     try {
+      const headers = { "Content-Type": "application/json" };
+      if (import.meta.env.DEV) {
+        headers["x-mindpeek-dev"] = "1";
+      }
       const data = await fetchJsonSafe("/api/game/undo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           sessionId: sessionAuth.sessionId,
           sessionToken: sessionAuth.sessionToken,
+          revision: turnMeta.revision,
+          requestId: createRequestId(),
         }),
         signal: AbortSignal.timeout(8000),
       });
-      setQuestion(data.question || "");
-      setQuestionNumber(Number(data.questionNumber || 1));
-      if (typeof data.maxQuestions === "number") {
-        setMaxQuestions(data.maxQuestions);
-      }
-      setQuestionsAsked(Number(data.questionsAsked || 0));
-      setCanUndo(Boolean(data.canUndo));
-      setCurrentGuess(null);
-      setMascotMood("curious");
-      setScreen("gameplay");
+      if (requestIdRef.current !== myRequestId) return;
+      applyServerTurnPayload(data, "curious");
     } catch (err) {
-      setError(err?.message || "Unable to undo right now.");
+      if (requestIdRef.current !== myRequestId) return;
+      if (err?.status === 409 && err?.data?.currentState) {
+        applyServerTurnPayload(err.data.currentState, "curious");
+      } else {
+        setError(err?.message || "Unable to undo right now.");
+      }
     } finally {
-      inFlightRef.current = false;
-      setLoading(false);
+      if (requestIdRef.current === myRequestId) {
+        inFlightRef.current = false;
+        setLoading(false);
+      }
     }
-  }, [canUndo, loading, sessionAuth]);
+  }, [abortActiveRequest, applyServerTurnPayload, canUndo, loading, sessionAuth, turnMeta.revision]);
 
   const handleRetry = useCallback(() => {
     if (!pendingRetry || pendingRetry.kind === "start" || !sessionAuth) {
@@ -332,29 +460,11 @@ export default function App() {
       return;
     }
 
-    if (pendingRetry.kind === "answer") {
+    if (pendingRetry.endpoint && pendingRetry.body) {
       executeSessionCall({
-        endpoint: "/api/game/answer",
-        body: {
-          sessionId: sessionAuth.sessionId,
-          sessionToken: sessionAuth.sessionToken,
-          answer: pendingRetry.answerText,
-        },
-        preferredMood: pendingRetry.preferredMood,
-        retryMeta: pendingRetry,
-      });
-      return;
-    }
-
-    if (pendingRetry.kind === "guess-reject") {
-      executeSessionCall({
-        endpoint: "/api/game/guess",
-        body: {
-          sessionId: sessionAuth.sessionId,
-          sessionToken: sessionAuth.sessionToken,
-          confirmed: false,
-        },
-        preferredMood: "pondering",
+        endpoint: pendingRetry.endpoint,
+        body: pendingRetry.body,
+        preferredMood: pendingRetry.preferredMood || "curious",
         retryMeta: pendingRetry,
       });
     }
@@ -362,33 +472,41 @@ export default function App() {
 
   const handleConfirmGuess = useCallback(() => {
     if (loading || inFlightRef.current || !sessionAuth) return;
+    const body = {
+      sessionId: sessionAuth.sessionId,
+      sessionToken: sessionAuth.sessionToken,
+      confirmed: true,
+      turnId: turnMeta.turnId,
+      revision: turnMeta.revision,
+      requestId: createRequestId(),
+    };
     executeSessionCall({
       endpoint: "/api/game/guess",
-      body: {
-        sessionId: sessionAuth.sessionId,
-        sessionToken: sessionAuth.sessionToken,
-        confirmed: true,
-      },
+      body,
       preferredMood: "celebrate",
-      retryMeta: { kind: "guess-confirm" },
+      retryMeta: { kind: "guess-confirm", endpoint: "/api/game/guess", body, preferredMood: "celebrate" },
     });
-  }, [executeSessionCall, loading, sessionAuth]);
+  }, [executeSessionCall, loading, sessionAuth, turnMeta]);
 
   const handleRejectGuess = useCallback(() => {
     if (loading || inFlightRef.current || !sessionAuth) return;
     setMascotMood("pondering");
     setScreen("gameplay");
+    const body = {
+      sessionId: sessionAuth.sessionId,
+      sessionToken: sessionAuth.sessionToken,
+      confirmed: false,
+      turnId: turnMeta.turnId,
+      revision: turnMeta.revision,
+      requestId: createRequestId(),
+    };
     executeSessionCall({
       endpoint: "/api/game/guess",
-      body: {
-        sessionId: sessionAuth.sessionId,
-        sessionToken: sessionAuth.sessionToken,
-        confirmed: false,
-      },
+      body,
       preferredMood: "pondering",
-      retryMeta: { kind: "guess-reject" },
+      retryMeta: { kind: "guess-reject", endpoint: "/api/game/guess", body, preferredMood: "pondering" },
     });
-  }, [executeSessionCall, loading, sessionAuth]);
+  }, [executeSessionCall, loading, sessionAuth, turnMeta]);
 
   const handleRevealAnswer = useCallback(
     async (revealedAnswer) => {

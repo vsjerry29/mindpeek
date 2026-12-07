@@ -14,6 +14,10 @@ import {
 } from "../engine/questionGraph.js";
 import { getCanonicalQuestionIntent } from "../engine/questionLanguage.js";
 import {
+  canonicalizeAttributeKey,
+  resolveCanonicalQuestion,
+} from "../engine/questionRegistry.js";
+import {
   evaluateQuestionQualityGate,
   getGateValidatedStaticAttributes,
 } from "../engine/questionQualityGate.js";
@@ -43,10 +47,14 @@ import {
   sanitizeText,
 } from "./aiClient.js";
 
-function inferAttributeKeyFromText(text) {
+function inferAttributeKeyFromText(text, category = "anything") {
   const clean = sanitizeText(text, 200).toLowerCase();
   if (!clean) return null;
+  const resolved = resolveCanonicalQuestion(clean, null, category);
   const knownAttrs = getCategoryAttributes("anything");
+  if (resolved?.canonicalId && !resolved.canonicalId.startsWith("dyn_")) {
+    return resolved.canonicalId;
+  }
   for (const attr of knownAttrs) {
     const q = getQuestionDefinition(attr).question.toLowerCase();
     if (q === clean) return attr;
@@ -96,7 +104,7 @@ export class HybridEngine {
     this.calibrator = new ConfidenceCalibrator(calHistory);
   }
 
-  _reconstructGame(session) {
+  _reconstructGame(session, options = {}) {
     const category = session.category || "anything";
     const maxQuestions = Number(session.maxQuestions || DEFAULT_MAX_QUESTIONS);
     const engineState = session.engineState || {};
@@ -109,8 +117,14 @@ export class HybridEngine {
 
     const extraDynamicAttrs = [];
     for (const ans of session.answers || []) {
-      if (ans.attribute && !extraDynamicAttrs.includes(ans.attribute)) {
-        extraDynamicAttrs.push(ans.attribute);
+      const resolved = resolveCanonicalQuestion(ans.question, ans.attribute, category);
+      const attr =
+        canonicalizeAttributeKey(ans.attribute) ||
+        (resolved?.canonicalId && !resolved.canonicalId.startsWith("dyn_")
+          ? resolved.canonicalId
+          : null);
+      if (attr && !extraDynamicAttrs.includes(attr)) {
+        extraDynamicAttrs.push(attr);
       }
     }
 
@@ -121,6 +135,10 @@ export class HybridEngine {
       includeUnknownHypothesis: true,
       lookaheadDepth: 2,
       calibrator: this.calibrator,
+      questionMarginals:
+        options.questionMarginals ||
+        this.knowledgeBase?.getQuestionMarginals?.(category) ||
+        null,
       questionStats:
         this.knowledgeBase?.learning?.getQuestionStatsMap?.() || null,
       guesser: {
@@ -155,8 +173,21 @@ export class HybridEngine {
 
     for (let i = 0; i < answersList.length; i++) {
       const item = answersList[i];
-      const attr = item.attribute || inferAttributeKeyFromText(item.question) || `q_${i}`;
-      game.answer(attr, item.answer, { questionText: item.question });
+      const resolved = resolveCanonicalQuestion(item.question, item.attribute, category);
+      const canonicalFromText =
+        resolved?.canonicalId && !resolved.canonicalId.startsWith("dyn_")
+          ? resolved.canonicalId
+          : null;
+      const attr =
+        canonicalizeAttributeKey(item.attribute) ||
+        canonicalFromText ||
+        inferAttributeKeyFromText(item.question, category) ||
+        `q_${i}`;
+      game.answer(attr, item.answer, {
+        questionText: item.question,
+        questionId: item.questionId || null,
+        canonicalIntent: item.canonicalIntent || resolved?.canonicalId || attr,
+      });
 
       if (rejectsByTurn.has(i + 1)) {
         for (const r of rejectsByTurn.get(i + 1)) {
@@ -275,14 +306,13 @@ export class HybridEngine {
     });
 
     const conceptGain = evaluateConceptQuestionGain(attrHint, conceptState, game.category);
-    const strongEntitySplit = igResult.informationGain >= 0.12 && igResult.knownMass >= 0.15;
-    const blendedGain = strongEntitySplit
-      ? Math.max(igResult.informationGain, conceptGain, 0.25)
+    const hasTrueEntitySplit =
+      igResult.informationGain >= 0.14 && igResult.knownMass >= 0.25;
+    const blendedGain = hasTrueEntitySplit
+      ? Math.max(igResult.informationGain, conceptGain * 0.7)
       : reasoningMode === "concept"
-        ? Math.max(conceptGain, igResult.informationGain * 0.75, 0.24)
-        : reasoningMode === "entity"
-          ? Math.max(igResult.informationGain, conceptGain * 0.45, 0.16)
-          : Math.max(igResult.informationGain * 0.65 + conceptGain * 0.55, 0.2);
+        ? Math.max(conceptGain, igResult.informationGain * 0.7)
+        : igResult.informationGain * 0.8 + conceptGain * 0.2;
 
     const scored = scoreQuestion({
       candidatePool: activePool,
@@ -290,7 +320,7 @@ export class HybridEngine {
       informationGain: blendedGain,
       lookaheadGain: blendedGain,
       conceptGain,
-      reasoningMode: strongEntitySplit || justRejected ? "entity" : reasoningMode,
+      reasoningMode: hasTrueEntitySplit || justRejected ? "entity" : reasoningMode,
       category: game.category,
       recentAttributes: answers.slice(-3).map((a) => a.attribute).filter(Boolean),
       askedAttributes: answers.map((a) => a.attribute).filter(Boolean),
@@ -301,19 +331,14 @@ export class HybridEngine {
       questionStats: questionStatsMap,
     });
 
-    const boost = strongEntitySplit
-      ? 0.28
-      : igResult.knownMass >= 0.25
-        ? 0.16
-        : reasoningMode === "concept"
-          ? 0.12
-          : 0.06;
-    const baseScore = Math.max(scored.score, 0.06) + boost;
+    const honestScore = hasTrueEntitySplit
+      ? Math.max(scored.score, igResult.informationGain * 0.92) * 1.02
+      : Math.max(scored.score, conceptGain * 0.7) * 0.88;
     return {
       igResult,
       conceptGain,
       entityMap,
-      score: strongEntitySplit ? Math.max(baseScore, 0.74) : baseScore,
+      score: honestScore,
       cluster: scored.cluster,
       tier: scored.tier,
     };
@@ -482,6 +507,7 @@ export class HybridEngine {
   _collectQuestionCandidates({
     game,
     answers,
+    questionHistory = [],
     semanticState,
     conceptState,
     modeInfo,
@@ -500,8 +526,10 @@ export class HybridEngine {
     for (let i = 0; i < allDynamicPool.length; i++) {
       const lq = allDynamicPool[i];
       if (!lq?.question) continue;
-      const attrHint =
-        normalizeAttributeKey(lq.attributeHint) || `dyn_${answers.length}_${i}`;
+      const resolvedHint = lq.attributeHint
+        ? canonicalizeAttributeKey(lq.attributeHint) || normalizeAttributeKey(lq.attributeHint)
+        : null;
+      const attrHint = resolvedHint || `dyn_${answers.length}_${i}`;
       if (expandedKnown[attrHint] || isRedundant(attrHint, expandedKnown)) {
         continue;
       }
@@ -523,9 +551,11 @@ export class HybridEngine {
         attribute: attrHint,
         category: game.category,
         answers,
+        questionHistory,
         knownAttributes: expandedKnown,
         conceptGain: dynEval.conceptGain,
         entityGain: dynEval.igResult.informationGain,
+        enforceContinentHierarchy: true,
         autoSimplify: true,
       });
       if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
@@ -563,23 +593,18 @@ export class HybridEngine {
       ) {
         continue;
       }
-      if (
-        !allowZeroEntityConceptSweep &&
-        (modeInfo.mode === "entity" || kbItem.informationGain < 0.015) &&
-        validDynamicScored.some((d) => d.informationGain >= 0.08)
-      ) {
-        continue;
-      }
       const qDef = getQuestionDefinition(kbItem.attribute, game.category);
       const gate = evaluateQuestionQualityGate({
         question: qDef.question,
         attribute: kbItem.attribute,
         category: game.category,
         answers,
+        questionHistory,
         knownAttributes: expandedKnown,
         conceptGain,
         entityGain: kbItem.informationGain,
-        requireMeaningfulGain: !allowZeroEntityConceptSweep && modeInfo.mode === "entity" && validDynamicScored.length > 0,
+        requireMeaningfulGain: !allowZeroEntityConceptSweep && kbItem.informationGain < 0.015 && conceptGain < 0.08,
+        enforceContinentHierarchy: true,
         autoSimplify: true,
       });
       if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
@@ -636,9 +661,11 @@ export class HybridEngine {
           attribute: attr,
           category: game.category,
           answers,
+          questionHistory,
           knownAttributes: expandedKnown,
           conceptGain,
           entityGain: 0,
+          enforceContinentHierarchy: true,
           autoSimplify: true,
         });
         if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
@@ -693,8 +720,10 @@ export class HybridEngine {
         attribute: cq.attribute,
         category: game.category,
         answers,
+        questionHistory,
         knownAttributes: expandedKnown,
         conceptGain: 0.25,
+        enforceContinentHierarchy: true,
         autoSimplify: true,
       });
       if (gate.valid && !seenIntents.has(gate.canonicalIntent)) {
@@ -721,13 +750,59 @@ export class HybridEngine {
 
   async nextTurn(session) {
     const startMs = Date.now();
-    const { game, discoveredEntities } = this._reconstructGame(session);
+    const category = session.category || "anything";
+    const questionHistory = Array.isArray(session.questionHistory)
+      ? session.questionHistory
+      : [];
+
+    let questionMarginals = null;
+    if (this.knowledgeSync?.enabled) {
+      const positiveAttrs = [];
+      const negativeAttrs = [];
+      const rawKnown = {};
+      for (const ans of session.answers || []) {
+        const resolved = resolveCanonicalQuestion(ans.question, ans.attribute, category);
+        const key =
+          canonicalizeAttributeKey(ans.attribute) ||
+          (resolved?.canonicalId && !resolved.canonicalId.startsWith("dyn_")
+            ? resolved.canonicalId
+            : null);
+        if (!key) continue;
+        if (ans.answer === "YES" || ans.answer === "PROBABLY_YES" || ans.answer === "NO" || ans.answer === "PROBABLY_NO") {
+          rawKnown[key] = ans.answer;
+        }
+      }
+      const implied = propagateImplications(rawKnown);
+      for (const [k, v] of Object.entries(implied)) {
+        if (v === "YES" || v === "PROBABLY_YES") positiveAttrs.push(k);
+        else if (v === "NO" || v === "PROBABLY_NO") negativeAttrs.push(k);
+      }
+      const excludeIds = (session.engineState?.rejectedRecords || [])
+        .map((r) => r?.id || r?.entity?.id)
+        .filter(Boolean);
+      await this.knowledgeSync
+        .fetchCandidatesForTurn({
+          category,
+          positiveAttrs,
+          negativeAttrs,
+          excludeIds,
+          limit: 220,
+        })
+        .catch(() => []);
+      questionMarginals = await this.knowledgeSync
+        .fetchQuestionMarginals(category)
+        .catch(() => null);
+    }
+
+    const { game, discoveredEntities } = this._reconstructGame(session, {
+      questionMarginals,
+    });
     const updatedDiscovered = new Map(
       deduplicateCandidates(discoveredEntities).map((e) => [e.id, e])
     );
 
     const answers = session.answers || [];
-    let activeProvider = "local:bayesian-v4";
+    let activeProvider = "local:bayesian-v5";
     let fallbackUsed = false;
     let aiLatMs = 0;
     let discoveryTriggered = false;
@@ -781,7 +856,9 @@ export class HybridEngine {
         attribute: bq.attributeHint,
         category: game.category,
         answers,
+        questionHistory,
         knownAttributes: expandedKnown,
+        enforceContinentHierarchy: true,
         autoSimplify: true,
       });
       return gate.valid;
@@ -794,6 +871,7 @@ export class HybridEngine {
     const preCollect = this._collectQuestionCandidates({
       game,
       answers,
+      questionHistory,
       semanticState,
       conceptState,
       modeInfo,
@@ -807,10 +885,15 @@ export class HybridEngine {
     const hasStrongBufferedSplit = preCollect.validDynamicScored.some(
       (d) => d.informationGain >= 0.1 || d.conceptGain >= 0.14
     );
+    const kbCategoryCount =
+      this.knowledgeBase?.getCategoryEntities?.(game.category)?.length || 0;
+    const richKbActive = kbCategoryCount >= 40;
+    const adequateKbActive = kbCategoryCount >= 8;
     const hasStrongDeterministicSplit = Boolean(
       topDeterministic &&
-        topDeterministic.informationGain >= 0.2 &&
-        preDecision.unknownProbability <= 0.18 &&
+        (topDeterministic.informationGain >= (richKbActive ? 0.08 : 0.06) ||
+          (topDeterministic.conceptGain || 0) >= 0.14) &&
+        preDecision.unknownProbability <= (richKbActive ? 0.42 : adequateKbActive ? 0.42 : 0.28) &&
         (modeInfo.credibleCount ?? 0) >= 2
     );
 
@@ -819,37 +902,49 @@ export class HybridEngine {
     const justRejected = game.turnsSinceLastGuess === 0 && game.rejectedHistory.length > 0;
     const signals = preDecision.selfCorrection?.signals || [];
     const poolStarved =
-      signals.includes("incomplete_candidate_profiles_dominant") ||
       signals.includes("all_top_candidates_contradicted") ||
       signals.includes("stagnant_probability_distribution") ||
-      signals.includes("unproductive_negative_questioning") ||
-      signals.includes("unresolved_concept_or_static_exhausted") ||
-      signals.includes("candidate_pool_medium_skew") ||
-      game.candidates.size < 6;
+      (!adequateKbActive &&
+        (signals.includes("unresolved_concept_or_static_exhausted") ||
+          signals.includes("incomplete_candidate_profiles_dominant") ||
+          signals.includes("unproductive_negative_questioning") ||
+          signals.includes("candidate_pool_medium_skew"))) ||
+      game.candidates.size < (richKbActive ? 4 : 6);
 
+    const strongBackupAfterReject =
+      justRejected &&
+      (game.candidates.getRanked(1)[0]?.probability || 0) >= 0.45 &&
+      (topDeterministic?.informationGain || 0) >= 0.08;
+
+    const topCandidateProb = game.candidates.getRanked(1)[0]?.probability || 0;
     const deterministicSufficientNow =
-      !justRejected &&
+      (!justRejected || strongBackupAfterReject) &&
       !preDecision.shouldStopUncertain &&
       topDeterministic !== null &&
       (hasStrongBufferedSplit ||
         answers.length < 3 ||
-        (!poolStarved && hasStrongDeterministicSplit));
+        (game.candidates.size >= 3 && topCandidateProb >= 0.5 && preDecision.unknownProbability <= 0.42) ||
+        (game.candidates.size >= 4 &&
+          (topDeterministic.informationGain >= (adequateKbActive ? 0.05 : 0.08) ||
+            (topDeterministic.conceptGain || 0) >= 0.14) &&
+          !poolStarved) ||
+        hasStrongDeterministicSplit);
 
     const needsExternalDiscovery =
       !preDecision.shouldGuess &&
       !deterministicSufficientNow &&
       typeof this.proposeFn === "function" &&
       answers.length < game.maxQuestions &&
-      (justRejected ||
+      ((justRejected && !strongBackupAfterReject) ||
         (preDecision.shouldStopUncertain && stagnationRecoveries < 3) ||
         !topDeterministic ||
-        (answers.length >= 3 &&
+        (answers.length >= (richKbActive ? 4 : 3) &&
           usableBuffered.length === 0 &&
-          turnsSinceDiscovery >= 3 &&
+          turnsSinceDiscovery >= (richKbActive ? 4 : 3) &&
           (poolStarved ||
-            preDecision.unknownProbability > 0.22 ||
-            bestKbGain < 0.15 ||
-            (modeInfo.mode === "concept" && bestKbGain < 0.16))));
+            preDecision.unknownProbability > (richKbActive ? 0.42 : 0.25) ||
+            bestKbGain < (richKbActive ? 0.08 : 0.15) ||
+            (modeInfo.mode === "concept" && bestKbGain < (richKbActive ? 0.08 : 0.16)))));
 
     let llmQuestions = [];
     let updatedLastDiscoveryTurn = lastDiscoveryTurn;
@@ -953,6 +1048,7 @@ export class HybridEngine {
       ? this._collectQuestionCandidates({
           game,
           answers,
+          questionHistory,
           semanticState,
           conceptState,
           modeInfo,
@@ -1012,6 +1108,7 @@ export class HybridEngine {
       const recovered = this._collectQuestionCandidates({
         game,
         answers,
+        questionHistory,
         semanticState,
         conceptState,
         modeInfo: { ...modeInfo, mode: "concept" },
@@ -1192,6 +1289,7 @@ export class HybridEngine {
     return {
       type: "question",
       attribute: chosen.attribute,
+      canonicalIntent: chosen.canonicalIntent || chosen.attribute,
       question: chosen.question,
       confidence: Number((preDecision.confidence || 0).toFixed(3)),
       reaction: answers.length > 0 ? "pondering" : "curious",
@@ -1243,7 +1341,7 @@ export class HybridEngine {
       }
     }
     return {
-      engineVersion: "4.0",
+      engineVersion: "5.0",
       reasoningMode: modeInfo?.mode || "hybrid",
       reasoningModeReason: modeInfo?.reason || null,
       leadingCandidates: state.candidates,
@@ -1336,7 +1434,9 @@ export class HybridEngine {
     );
 
     const history = (session.answers || []).map((a) => ({
-      attribute: a.attribute || inferAttributeKeyFromText(a.question),
+      attribute:
+        canonicalizeAttributeKey(a.attribute) ||
+        inferAttributeKeyFromText(a.question, session.category),
       question: a.question,
       answer: a.answer,
     }));

@@ -1,25 +1,28 @@
 import { getAvailableQuestions, isRedundant, meetsRequirements, propagateImplications } from "./questionGraph.js";
 import {
   extractQuestionTraitDependencies,
-  getCanonicalQuestionIntent,
+  resolveCanonicalQuestion,
   validateSimpleQuestion,
 } from "./questionLanguage.js";
+import { canonicalizeAttributeKey } from "./questionRegistry.js";
 import { detectQuestionIssue } from "../services/aiClient.js";
 
 /**
- * Unified Question Quality Gate (V4).
+ * Unified Question Quality Gate (V5).
  * Every candidate question — static KB, concept-space, fresh LLM, buffered, or recovery clarifier —
- * passes through this exact gate before reaching a player.
+ * passes through this exact gate + canonical session history before reaching a player.
  */
 export function evaluateQuestionQualityGate({
   question,
   attribute = null,
   category = "anything",
   answers = [],
+  questionHistory = null,
   knownAttributes = {},
   conceptGain = 0,
   entityGain = 0,
   requireMeaningfulGain = false,
+  enforceContinentHierarchy = false,
   autoSimplify = true,
 }) {
   const simple = validateSimpleQuestion(question, { category, autoSimplify });
@@ -33,27 +36,33 @@ export function evaluateQuestionQualityGate({
 
   const expanded = propagateImplications(knownAttributes);
   const cleanText = simple.simplified;
+  const canonicalAttr = canonicalizeAttributeKey(attribute) || attribute;
+  const canonRecord = resolveCanonicalQuestion(cleanText, canonicalAttr, category);
 
   // Enforce attribute-level constraint propagation when attribute key is known cleanly
-  if (attribute && !/^dyn_\d+/.test(attribute) && !attribute.startsWith("concept_")) {
-    if (isRedundant(attribute, expanded)) {
+  if (canonicalAttr && !/^dyn_\d+/.test(canonicalAttr) && !canonicalAttr.startsWith("concept_")) {
+    if (isRedundant(canonicalAttr, expanded)) {
       return {
         valid: false,
         question: cleanText,
-        reason: `attribute_redundant:${attribute}`,
+        reason: `attribute_redundant:${canonicalAttr}`,
       };
     }
-    if (!meetsRequirements(attribute, expanded, category)) {
+    if (!meetsRequirements(canonicalAttr, expanded, category)) {
       return {
         valid: false,
         question: cleanText,
-        reason: `attribute_hierarchy_excluded:${attribute}`,
+        reason: `attribute_hierarchy_excluded:${canonicalAttr}`,
       };
     }
   }
 
-  // Enforce full semantic, category, evidence, compound-dependency & duplicate check
-  const semanticIssue = detectQuestionIssue(cleanText, answers, expanded, category);
+  // Enforce full semantic, category, evidence, compound-dependency, Don't Know & duplicate check
+  const semanticIssue = detectQuestionIssue(cleanText, answers, expanded, category, {
+    attributeHint: canonicalAttr,
+    questionHistory,
+    allowContinentBeforeCountryCheck: enforceContinentHierarchy,
+  });
   if (semanticIssue) {
     return {
       valid: false,
@@ -78,7 +87,11 @@ export function evaluateQuestionQualityGate({
   return {
     valid: true,
     question: cleanText,
-    canonicalIntent: getCanonicalQuestionIntent(cleanText, attribute),
+    canonicalId: canonRecord.canonicalId,
+    canonicalIntent: canonRecord.canonicalId,
+    semanticPredicate: canonRecord.semanticPredicate,
+    relationship: canonRecord.relationship,
+    geoInfo: canonRecord.geoInfo,
     simplicityScore: simple.simplicityScore,
     wordCount: simple.wordCount,
   };

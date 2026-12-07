@@ -14,6 +14,7 @@ import { candidateEntropy } from "./entropy.js";
 import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
 import { SelfCorrectionMonitor } from "./selfCorrection.js";
 import { deduplicateCandidates } from "../knowledge/externalRetriever.js";
+import { canonicalizeAttributeKey } from "./questionRegistry.js";
 import {
   decideReasoningMode,
   evaluateConceptQuestionGain,
@@ -29,6 +30,10 @@ export class Game {
     this.category = options.category || "anything";
     this.maxQuestions = Number(options.maxQuestions ?? DEFAULT_MAX_QUESTIONS);
     this.lookaheadDepth = Number(options.lookaheadDepth ?? 2);
+    this.questionMarginals =
+      options.questionMarginals ||
+      knowledgeBase?.getQuestionMarginals?.(this.category) ||
+      null;
     this.questionStats =
       options.questionStats ||
       knowledgeBase?.learning?.getQuestionStatsMap?.() ||
@@ -95,30 +100,37 @@ export class Game {
     return addedCount;
   }
 
-  answer(attribute, answer, { reliability = null, questionText = null } = {}) {
+  answer(
+    attribute,
+    answer,
+    { reliability = null, questionText = null, questionId = null, canonicalIntent = null } = {}
+  ) {
     this._saveUndoSnapshot();
 
+    const canonicalAttr = canonicalizeAttributeKey(attribute) || attribute;
     const learnedRel =
       reliability ??
-      this.knowledgeBase?.learning?.getReliabilityForAttribute?.(attribute, this.category) ??
+      this.knowledgeBase?.learning?.getReliabilityForAttribute?.(canonicalAttr, this.category) ??
       0.9;
     const normalizedAnswer = normalizeAnswer(answer);
-    const cluster = resolveCorrelationGroup(attribute, getQuestionCluster(attribute));
+    const cluster = resolveCorrelationGroup(canonicalAttr, getQuestionCluster(canonicalAttr));
 
     this.answers.push({
-      attribute,
+      attribute: canonicalAttr,
       cluster,
       answer: normalizedAnswer,
       reliability: learnedRel,
-      question: questionText || getQuestionText(attribute, this.category),
+      question: questionText || getQuestionText(canonicalAttr, this.category),
+      ...(questionId ? { questionId } : {}),
+      canonicalIntent: canonicalIntent || canonicalAttr,
     });
 
-    this.knownAttributes[attribute] = normalizedAnswer;
+    this.knownAttributes[canonicalAttr] = normalizedAnswer;
     this.expandedKnown = propagateImplications(this.knownAttributes);
     this.turnsSinceLastGuess += 1;
 
     this.candidates.setImpliedKnown?.(this.expandedKnown, { recompute: false });
-    this.candidates.applyEvidence(attribute, normalizedAnswer, learnedRel, { cluster });
+    this.candidates.applyEvidence(canonicalAttr, normalizedAnswer, learnedRel, { cluster });
 
     // Retrieve matching entities dynamically and replay complete evidence onto any new candidates
     const retrieved = this.retriever.retrieve({
@@ -267,9 +279,28 @@ export class Game {
 
     const informationGainMap = {};
     const lookaheadGainMap = {};
+    let maxGlobalCount = 0;
+    if (this.questionMarginals && this.answers.length < 3) {
+      for (const m of Object.values(this.questionMarginals)) {
+        const c = Number(m?.trueCount || 0) + Number(m?.falseCount || 0);
+        if (c > maxGlobalCount) maxGlobalCount = c;
+      }
+    }
     for (const res of informationRanking) {
-      informationGainMap[res.attribute] = res.informationGain;
-      lookaheadGainMap[res.attribute] = res.lookaheadGain ?? res.informationGain;
+      let gain = res.informationGain;
+      if (this.answers.length < 3 && maxGlobalCount >= 15 && this.questionMarginals?.[res.attribute]) {
+        const m = this.questionMarginals[res.attribute];
+        const total = Number(m.trueCount || 0) + Number(m.falseCount || 0);
+        if (total >= 10) {
+          const p = Math.min(0.999, Math.max(0.001, m.trueCount / total));
+          const hGlobal = -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
+          const cov = Math.min(1, total / maxGlobalCount);
+          const globalGain = hGlobal * (0.25 + 0.75 * cov);
+          gain = gain * 0.55 + globalGain * 0.45;
+        }
+      }
+      informationGainMap[res.attribute] = gain;
+      lookaheadGainMap[res.attribute] = res.lookaheadGain ?? gain;
     }
 
     const conceptState = this.getConceptState();
