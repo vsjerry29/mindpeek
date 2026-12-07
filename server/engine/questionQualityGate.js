@@ -34,10 +34,27 @@ export function evaluateQuestionQualityGate({
     };
   }
 
-  const expanded = propagateImplications(knownAttributes);
+  const observed = {};
+  for (const entry of answers) {
+    const key = canonicalizeAttributeKey(entry.attribute) ||
+      resolveCanonicalQuestion(entry.question, entry.questionId, category).attributeKey;
+    if (key) observed[key] = entry.answer;
+  }
+  const expanded = propagateImplications({ ...observed, ...knownAttributes });
   const cleanText = simple.simplified;
   const canonicalAttr = canonicalizeAttributeKey(attribute) || attribute;
   const canonRecord = resolveCanonicalQuestion(cleanText, canonicalAttr, category);
+  const dependencies = extractQuestionTraitDependencies(cleanText);
+  const domainTraits = [canonicalAttr, canonRecord.canonicalId, ...dependencies].filter(Boolean);
+  if (domainTraits.some((trait) =>
+    !trait.startsWith("dyn_") && !trait.startsWith("concept_") &&
+      !meetsRequirements(trait, expanded, category)
+  ) || (
+    (expanded.scientific_phenomenon === "YES" || expanded.psychological_effect === "YES") &&
+    !domainTraits.some((trait) => meetsRequirements(trait, expanded, category))
+  )) {
+    return { valid: false, question: cleanText, reason: "question_domain_excluded" };
+  }
 
   // Enforce attribute-level constraint propagation when attribute key is known cleanly
   if (canonicalAttr && !/^dyn_\d+/.test(canonicalAttr) && !canonicalAttr.startsWith("concept_")) {
@@ -46,13 +63,6 @@ export function evaluateQuestionQualityGate({
         valid: false,
         question: cleanText,
         reason: `attribute_redundant:${canonicalAttr}`,
-      };
-    }
-    if (!meetsRequirements(canonicalAttr, expanded, category)) {
-      return {
-        valid: false,
-        question: cleanText,
-        reason: `attribute_hierarchy_excluded:${canonicalAttr}`,
       };
     }
   }
@@ -73,8 +83,7 @@ export function evaluateQuestionQualityGate({
 
   // Check if any unresolved traits exist when meaningful gain is required
   if (requireMeaningfulGain && conceptGain <= 0.005 && entityGain <= 0.005) {
-    const deps = extractQuestionTraitDependencies(cleanText);
-    const hasNovelDynamicIntent = deps.length === 0;
+    const hasNovelDynamicIntent = dependencies.length === 0;
     if (!hasNovelDynamicIntent) {
       return {
         valid: false,

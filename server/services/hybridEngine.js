@@ -8,6 +8,7 @@ import {
 import { Game, DEFAULT_MAX_QUESTIONS } from "../engine/game.js";
 import {
   getCategoryAttributes,
+  getFocusedAttributes,
   getQuestionDefinition,
   isRedundant,
   propagateImplications,
@@ -39,6 +40,7 @@ import {
 } from "../knowledge/normalizer.js";
 import { TRUST_LEVELS } from "../knowledge/schema.js";
 import { seedKnowledgeBase } from "../knowledge/seedData.js";
+import { DISTINCTIVE_TRAITS } from "../knowledge/traitEvidence.js";
 import {
   getApiUsageStats,
   getProviderHealthStatus,
@@ -84,6 +86,7 @@ export class HybridEngine {
     knowledgeSync = null,
     externalRetriever = new ExternalKnowledgeRetriever(),
     proposeFn = proposeCandidatesAndQuestions,
+    enableWikimediaDiscovery = proposeFn !== null,
     callGeminiFn,
     callGroqFn,
   } = {}) {
@@ -91,6 +94,7 @@ export class HybridEngine {
     this.knowledgeSync = knowledgeSync;
     this.externalRetriever = externalRetriever;
     this.proposeFn = proposeFn;
+    this.enableWikimediaDiscovery = enableWikimediaDiscovery;
     this.callGeminiFn = callGeminiFn;
     this.callGroqFn = callGroqFn;
 
@@ -167,7 +171,7 @@ export class HybridEngine {
 
     if (rejectsByTurn.has(0)) {
       for (const r of rejectsByTurn.get(0)) {
-        game.rejectGuess(r.entity || r.label);
+        game.rejectGuess(r.entity || r.label, { deferCandidateUpdate: true });
       }
     }
 
@@ -187,21 +191,23 @@ export class HybridEngine {
         questionText: item.question,
         questionId: item.questionId || null,
         canonicalIntent: item.canonicalIntent || resolved?.canonicalId || attr,
+        deferCandidateUpdate: true,
       });
 
       if (rejectsByTurn.has(i + 1)) {
         for (const r of rejectsByTurn.get(i + 1)) {
-          game.rejectGuess(r.entity || r.label);
+          game.rejectGuess(r.entity || r.label, { deferCandidateUpdate: true });
         }
       }
     }
 
     for (const label of session.rejectedGuesses || []) {
       if (!rejectedRecords.some((r) => normalizeKey(r.label) === normalizeKey(label))) {
-        game.rejectGuess(label);
+        game.rejectGuess(label, { deferCandidateUpdate: true });
       }
     }
 
+    if (answersList.length || game.rejectedHistory.length) game.finishEvidenceReplay();
     return { game, discoveredEntities: validDiscovered };
   }
 
@@ -354,6 +360,7 @@ export class HybridEngine {
     updatedDiscovered,
     stagnationPivot = false,
     queriedFallbackQueries = [],
+    useAi = true,
   }) {
     const expandedKnown = semanticState.expandedKnown;
     const hasInjectedAi =
@@ -365,7 +372,7 @@ export class HybridEngine {
       hasInjectedAi || Boolean(aiHealth?.gemini?.ready || aiHealth?.groq?.ready);
 
     let discovery;
-    if (typeof this.proposeFn === "function" && anyAiReady) {
+    if (useAi && typeof this.proposeFn === "function" && anyAiReady) {
       discovery = await this.proposeFn(
         {
           category: game.category,
@@ -394,7 +401,7 @@ export class HybridEngine {
         }
       );
     } else {
-      const anyConfigured = Boolean(
+      const anyConfigured = useAi && Boolean(
         aiHealth?.gemini?.configured || aiHealth?.groq?.configured
       );
       discovery = {
@@ -418,25 +425,26 @@ export class HybridEngine {
       (q) => q && !prevQueriedSet.has(String(q).toLowerCase())
     );
 
-    const queries = [
+    const descriptiveQueries = this.enableWikimediaDiscovery ? unseenFallbackQueries.slice(0, 2) : [];
+    const queries = [...new Set([
+      ...descriptiveQueries,
       ...(discovery.searchQueries || []),
       ...(discovery.candidates || []).map((c) => c.label),
-      ...unseenFallbackQueries,
-    ]
+    ])]
       .filter(Boolean)
       .slice(0, 5);
 
-    for (const q of unseenFallbackQueries) {
-      prevQueriedSet.add(String(q).toLowerCase());
-    }
-
     const externalMatches = await this.externalRetriever.searchAndRetrieve({
       queries,
+      descriptiveQueries,
       category: game.category,
       knowledgeBase: this.knowledgeBase,
       knownAttributes: expandedKnown,
       limit: 8,
     });
+    if (!this.externalRetriever.isCoolingDown?.()) {
+      for (const query of descriptiveQueries) prevQueriedSet.add(query.toLowerCase());
+    }
 
     const incomingEntities = [];
     for (const ext of externalMatches) {
@@ -580,14 +588,20 @@ export class HybridEngine {
       candidatesScored.push(entry);
     }
 
-    for (const kbItem of preRanking.slice(0, 12)) {
+    const focusedAttrs = new Set(getFocusedAttributes(game.category, expandedKnown));
+    const rankedAttrs = new Set();
+    for (const kbItem of preRanking) {
+      const focused = focusedAttrs.has(kbItem.attribute);
+      const shortlistSplit = answers.length >= 5 && kbItem.pairSplit > 0 &&
+        kbItem.disagreement >= 0.40 && kbItem.relevance >= 0.35;
+      if (!focused && !shortlistSplit && rankedAttrs.size >= 12) continue;
       const conceptGain = evaluateConceptQuestionGain(
         kbItem.attribute,
         conceptState,
         game.category
       );
       if (
-        !allowZeroEntityConceptSweep &&
+        !focused && !shortlistSplit && !allowZeroEntityConceptSweep &&
         kbItem.score <= 0 &&
         conceptGain < 0.08
       ) {
@@ -603,12 +617,14 @@ export class HybridEngine {
         knownAttributes: expandedKnown,
         conceptGain,
         entityGain: kbItem.informationGain,
-        requireMeaningfulGain: !allowZeroEntityConceptSweep && kbItem.informationGain < 0.015 && conceptGain < 0.08,
+        requireMeaningfulGain: !focused && !shortlistSplit && !allowZeroEntityConceptSweep &&
+          kbItem.informationGain < 0.015 && conceptGain < 0.08,
         enforceContinentHierarchy: true,
         autoSimplify: true,
       });
       if (!gate.valid || seenIntents.has(gate.canonicalIntent)) continue;
       seenIntents.add(gate.canonicalIntent);
+      rankedAttrs.add(kbItem.attribute);
 
       candidatesScored.push({
         source: "kb_v3_lookahead",
@@ -618,10 +634,13 @@ export class HybridEngine {
         informationGain: kbItem.informationGain,
         conceptGain,
         lookaheadGain: kbItem.lookaheadGain ?? kbItem.informationGain,
-        score:
+        score: Math.max(
+          focused ? 0.24 : 0,
+          shortlistSplit ? kbItem.score + 0.10 * kbItem.disagreement * kbItem.answerability : 0,
           modeInfo.mode === "concept" && conceptGain > 0.12 && kbItem.informationGain < 0.05
             ? Math.max(kbItem.score, conceptGain * 0.85)
-            : kbItem.score,
+            : kbItem.score
+        ),
         topic: qDef.topic,
         cluster: kbItem.cluster,
         tier: kbItem.tier,
@@ -773,25 +792,28 @@ export class HybridEngine {
         }
       }
       const implied = propagateImplications(rawKnown);
-      for (const [k, v] of Object.entries(implied)) {
+      const retrievalKeys = [...new Set([
+        ...Object.keys(rawKnown).reverse(),
+        ...Object.keys(implied),
+      ])];
+      for (const k of retrievalKeys) {
+        const v = implied[k];
         if (v === "YES" || v === "PROBABLY_YES") positiveAttrs.push(k);
         else if (v === "NO" || v === "PROBABLY_NO") negativeAttrs.push(k);
       }
       const excludeIds = (session.engineState?.rejectedRecords || [])
         .map((r) => r?.id || r?.entity?.id)
         .filter(Boolean);
-      await this.knowledgeSync
-        .fetchCandidatesForTurn({
+      [, questionMarginals] = await Promise.all([
+        this.knowledgeSync.fetchCandidatesForTurn({
           category,
           positiveAttrs,
           negativeAttrs,
           excludeIds,
           limit: 220,
-        })
-        .catch(() => []);
-      questionMarginals = await this.knowledgeSync
-        .fetchQuestionMarginals(category)
-        .catch(() => null);
+        }).catch(() => []),
+        this.knowledgeSync.fetchQuestionMarginals(category).catch(() => null),
+      ]);
     }
 
     const { game, discoveredEntities } = this._reconstructGame(session, {
@@ -826,8 +848,8 @@ export class HybridEngine {
       }
     }
 
-    let preDecision = game.getGuessDecision();
     let preRanking = game.getQuestionRanking();
+    let preDecision = game.getGuessDecision(preRanking);
     let semanticState = game.getSemanticState();
     let conceptState = semanticState.conceptualHypotheses;
     let bestKbGain = preRanking[0]?.informationGain ?? 0;
@@ -886,7 +908,7 @@ export class HybridEngine {
       (d) => d.informationGain >= 0.1 || d.conceptGain >= 0.14
     );
     const kbCategoryCount =
-      this.knowledgeBase?.getCategoryEntities?.(game.category)?.length || 0;
+      this.knowledgeBase?.getEntityCount?.(game.category === "anything" ? null : game.category) || 0;
     const richKbActive = kbCategoryCount >= 40;
     const adequateKbActive = kbCategoryCount >= 8;
     const hasStrongDeterministicSplit = Boolean(
@@ -945,11 +967,24 @@ export class HybridEngine {
             preDecision.unknownProbability > (richKbActive ? 0.42 : 0.25) ||
             bestKbGain < (richKbActive ? 0.08 : 0.15) ||
             (modeInfo.mode === "concept" && bestKbGain < (richKbActive ? 0.08 : 0.16)))));
+    const hasFreshSearch = this.enableWikimediaDiscovery && !this.externalRetriever.isCoolingDown?.() &&
+      semanticState.fallbackSearchQueries
+      .some((query) => !queriedFallbackQueries.includes(query.toLowerCase()));
+    const distinctiveTraits = DISTINCTIVE_TRAITS[category] || {};
+    const newDistinctiveClue = answers.slice(-3).some(({ attribute, answer }) =>
+      answer === "YES" && Object.hasOwn(distinctiveTraits, attribute)
+    );
+    const needsWikimediaSearch =
+      hasFreshSearch && !preDecision.shouldGuess && answers.length >= 4 &&
+      turnsSinceDiscovery >= 4 && answers.length < game.maxQuestions &&
+      (newDistinctiveClue || poolStarved || preDecision.shouldStopUncertain ||
+        (bestKbGain < 0.12 && preDecision.unknownProbability > 0.2) ||
+        (answers.length >= 10 && preDecision.independentSupportClusters < 3));
 
     let llmQuestions = [];
     let updatedLastDiscoveryTurn = lastDiscoveryTurn;
 
-    if (needsExternalDiscovery) {
+    if (needsExternalDiscovery || needsWikimediaSearch) {
       discoveryTriggered = true;
       updatedLastDiscoveryTurn = answers.length;
       const { discovery, addedCount, updatedQueriedFallback } =
@@ -963,6 +998,7 @@ export class HybridEngine {
           updatedDiscovered,
           stagnationPivot: preDecision.shouldStopUncertain,
           queriedFallbackQueries,
+          useAi: needsExternalDiscovery,
         });
 
       queriedFallbackQueries = updatedQueriedFallback;
@@ -979,8 +1015,8 @@ export class HybridEngine {
       llmQuestions = discovery.candidateQuestions || [];
 
       if (addedCount > 0) {
-        preDecision = game.getGuessDecision();
         preRanking = game.getQuestionRanking();
+        preDecision = game.getGuessDecision(preRanking);
         semanticState = game.getSemanticState();
         conceptState = semanticState.conceptualHypotheses;
         expandedKnown = semanticState.expandedKnown;
@@ -1065,7 +1101,8 @@ export class HybridEngine {
       answers.length < game.maxQuestions &&
       (candidatesScored.length === 0 || preDecision.shouldStopUncertain)
     ) {
-      if (!discoveryTriggered && stagnationRecoveries < 3 && typeof this.proposeFn === "function") {
+      if (!discoveryTriggered && stagnationRecoveries < 3 &&
+          (hasFreshSearch || typeof this.proposeFn === "function")) {
         discoveryTriggered = true;
         updatedLastDiscoveryTurn = answers.length;
         const { discovery, addedCount, updatedQueriedFallback } =
@@ -1079,6 +1116,7 @@ export class HybridEngine {
             updatedDiscovered,
             stagnationPivot: true,
             queriedFallbackQueries,
+            useAi: !hasFreshSearch || typeof this.proposeFn === "function",
           });
         queriedFallbackQueries = updatedQueriedFallback;
         activeProvider = discovery.provider || activeProvider;

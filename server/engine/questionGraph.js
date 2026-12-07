@@ -1,5 +1,6 @@
 import { normalizeBoolean } from "../knowledge/normalizer.js";
 import { normalizeAnswer } from "./probability.js";
+import { DISTINCTIVE_TRAITS } from "../knowledge/traitEvidence.js";
 import {
   formatDynamicAttributeQuestion,
   simplifyQuestionText,
@@ -254,7 +255,8 @@ const ATTRIBUTE_RULES = {
     },
   },
   origin_oceania: {
-    question: "Is it from Australia or New Zealand?",
+    question: "Is it from Oceania?",
+    questionByCategory: { places: "Is it in Oceania?" },
     topic: "geography",
     cluster: "origin_continent",
     tier: "broad",
@@ -282,6 +284,16 @@ const ATTRIBUTE_RULES = {
     categories: ["movies", "characters", "places", "brands", "food", "animals", "anything"],
     priority: 0.96,
     answerability: 0.94,
+  },
+  origin_southeast_asia: {
+    question: "Is it from Southeast Asia?",
+    questionByCategory: { places: "Is it in Southeast Asia?" },
+    topic: "geography",
+    cluster: "origin",
+    tier: "sub_category",
+    categories: ["places", "food", "movies", "brands", "animals", "anything"],
+    priority: 0.95,
+    implies: ["origin_asia"],
   },
   origin_india: {
     question: "Is it from India?",
@@ -521,7 +533,7 @@ const ATTRIBUTE_RULES = {
     cluster: "spoken_language",
     tier: "sub_category",
     difficulty: "simple",
-    categories: ["movies", "brands", "anything"],
+    categories: ["movies", "anything"],
     priority: 0.95,
     answerability: 0.96,
   },
@@ -970,6 +982,7 @@ const ATTRIBUTE_RULES = {
   },
   released_after_2010: {
     question: "Did it come out after 2010?",
+    questionByCategory: { brands: "Was the brand founded after 2010?" },
     topic: "era",
     cluster: "release_era",
     tier: "sub_category",
@@ -1376,6 +1389,7 @@ const ATTRIBUTE_RULES = {
   ancient_pre1900: {
     question: "Did people use it before 1900?",
     questionByCategory: {
+      anything: "Was it known before 1900?",
       places: "Was it known before 1900?",
       objects: "Did people use it before 1900?",
     },
@@ -1890,7 +1904,7 @@ const ATTRIBUTE_RULES = {
     implies: ["human_made", "landmark"],
   },
   big_population: {
-    question: "Do millions of people live there?",
+    question: "Do at least a million people live there?",
     topic: "scale",
     cluster: "place_size",
     tier: "sub_category",
@@ -2223,6 +2237,42 @@ const ATTRIBUTE_RULES = {
   },
 };
 
+const DISTINCTIVE_PARENT_TRAITS = {
+  blind_animal: "cave_dwelling",
+  adult_external_gills: "amphibian",
+  wild_goat: "has_horns_antlers",
+  steep_rocky_habitat: "mountain_animal",
+  traces_outline: "measures_area",
+  measures_on_maps: "measures_area",
+  indian_ocean_island: "island_place",
+  unusual_native_plants: "island_place",
+  recent_independence: "sovereign_country",
+  official_portuguese: "sovereign_country",
+  food_deliveries_plot: "written_messages_plot",
+  mistaken_delivery_plot: "food_deliveries_plot",
+  primarily_notebooks: "stationery_brand",
+  pocket_notebooks: "stationery_brand",
+  linux_distribution_brand: "tech_brand",
+  paid_software_support: "tech_brand",
+};
+
+for (const [category, definitions] of Object.entries(DISTINCTIVE_TRAITS)) {
+  for (const [attribute, [question, , topic]] of Object.entries(definitions)) {
+    ATTRIBUTE_RULES[attribute] = {
+      question,
+      topic,
+      cluster: topic,
+      tier: "narrow",
+      categories: [category],
+      priority: 0.95,
+      answerability: 0.93,
+      requires: DISTINCTIVE_PARENT_TRAITS[attribute]
+        ? { [DISTINCTIVE_PARENT_TRAITS[attribute]]: ["YES", "PROBABLY_YES"] }
+        : undefined,
+    };
+  }
+}
+
 export const CATEGORY_REASONING_DIMENSIONS = {
   characters: ["identity", "medium", "role", "abilities", "career", "geography", "era"],
   animals: ["taxonomy", "habitat", "size", "diet", "appearance", "behaviour", "geography"],
@@ -2260,6 +2310,8 @@ for (const [parentAttr, def] of Object.entries(ATTRIBUTE_RULES)) {
   }
 }
 
+const staticQuestionLanguage = new Map();
+
 export function getQuestionDefinition(attribute, category = "anything") {
   const rawDef = ATTRIBUTE_RULES[attribute];
   if (!rawDef) {
@@ -2283,7 +2335,11 @@ export function getQuestionDefinition(attribute, category = "anything") {
 
   const baseQuestion =
     rawDef.questionByCategory?.[category] || rawDef.question;
-  const check = validateSimpleQuestion(baseQuestion, { category });
+  const languageKey = `${category}:${attribute}`;
+  if (!staticQuestionLanguage.has(languageKey)) {
+    staticQuestionLanguage.set(languageKey, validateSimpleQuestion(baseQuestion, { category }));
+  }
+  const check = staticQuestionLanguage.get(languageKey);
   return {
     ...rawDef,
     question: check.simplified,
@@ -2332,6 +2388,57 @@ export function getCategoryAttributes(category = "anything", extraAttributes = [
     .filter(([, def]) => cat === "anything" || (def.categories || []).includes(cat))
     .map(([attr]) => attr);
   return [...new Set([...fromGraph, ...extraAttributes])];
+}
+
+export function getFocusedAttributes(category, known) {
+  switch (category) {
+    case "anything":
+      return known.scientific_phenomenon === "YES" ? Object.keys(DISTINCTIVE_TRAITS.anything) : [];
+    case "characters":
+      return known.historical === "YES" || known.scientist === "YES"
+        ? ["mathematician", "philosopher", "lived_in_ancient_times"] : [];
+    case "animals":
+      if (known.amphibian === "YES") return [
+        "aquatic", "cave_dwelling", "lives_in_fresh_water",
+        ...(known.cave_dwelling === "YES" ? ["blind_animal", "adult_external_gills"] : []),
+      ];
+      if (known.has_horns_antlers === "YES") return [
+        "spiral_horns", "mountain_animal",
+        ...(known.spiral_horns === "YES" ? ["wild_goat", "steep_rocky_habitat"] : []),
+      ];
+      return known.mammal === "NO" && known.bird === "NO" && known.fish === "NO" ? ["amphibian"] : [];
+    case "objects":
+      return known.measuring_tool === "YES" ? [
+        "measures_area", "mechanical_tool",
+        ...(known.measures_area === "YES" ? ["traces_outline", "measures_on_maps"] : []),
+      ] : [];
+    case "places":
+      if (known.sovereign_country === "YES" && known.island_place === "YES") {
+        return ["shares_island", "recent_independence", "official_portuguese"];
+      }
+      if (known.island_place === "YES") {
+        return ["archipelago", "sovereign_country", "indian_ocean_island", "unusual_native_plants"];
+      }
+      return ["sovereign_country"];
+    case "movies":
+      return [
+        ...(known.multi_origin === "YES" ? ["international_coproduction"] : []),
+        ...(known.genre_romance === "YES" ? ["written_messages_plot"] : []),
+        ...(known.written_messages_plot === "YES" ? ["food_deliveries_plot", "mistaken_delivery_plot"] : []),
+      ];
+    case "brands":
+      if (known.stationery_brand === "YES") return ["primarily_notebooks", "pocket_notebooks"];
+      if (known.tech_brand === "YES") return [
+        "enterprise_software_brand", "open_source_brand",
+        ...(known.open_source_brand === "YES" ? ["linux_distribution_brand", "paid_software_support"] : []),
+      ];
+      return known.tech_brand === "NO" && known.apparel_brand === "NO" ? ["stationery_brand"] : [];
+    case "food":
+      if (known.soup_or_stew === "YES" || known.has_noodles_pasta === "YES") return ["coconut_milk", "soup_or_stew"];
+      return known.fermented === "YES" || known.vegetarian_friendly === "YES" ? ["steamed_food"] : [];
+    default:
+      return [];
+  }
 }
 
 function normalizeKnownMap(knownAttributes = {}) {
@@ -2394,7 +2501,23 @@ function satisfiesRequirement(expandedKnown, attribute, allowedAnswers) {
 
 export function meetsRequirements(rawAttribute, knownAttributes = {}, category = "anything") {
   const attribute = canonicalizeAttributeKey(rawAttribute) || rawAttribute;
-  const expanded = propagateImplications(knownAttributes);
+  return meetsExpandedRequirements(attribute, propagateImplications(knownAttributes), category);
+}
+
+function meetsExpandedRequirements(attribute, expanded, category) {
+  const categoryDefinition = ATTRIBUTE_RULES[attribute];
+  if (category !== "anything" && categoryDefinition &&
+      !categoryDefinition.categories.includes(category) && !getGeographyLevel(attribute)) {
+    return false;
+  }
+  if (expanded.scientific_phenomenon === "YES" || expanded.psychological_effect === "YES") {
+    const conceptAttribute = ["scientific_phenomenon", "psychological_effect",
+      "abstract_concept", "ancient_pre1900"].includes(attribute);
+    if (!conceptAttribute && (
+      expanded.scientific_phenomenon !== "YES" ||
+      !Object.hasOwn(DISTINCTIVE_TRAITS.anything, attribute)
+    )) return false;
+  }
   if (
     attribute === "male" &&
     category === "anything" &&
@@ -2485,7 +2608,7 @@ export function meetsRequirements(rawAttribute, knownAttributes = {}, category =
   }
   if (
     expanded.human_made === "NO" &&
-    ["city", "sovereign_country", "historic_fort_or_ruin"].includes(attribute)
+    ["city", "historic_fort_or_ruin"].includes(attribute)
   ) {
     return false;
   }
@@ -2627,7 +2750,10 @@ export function meetsRequirements(rawAttribute, knownAttributes = {}, category =
 
 export function isRedundant(rawAttribute, knownAttributes = {}) {
   const attribute = canonicalizeAttributeKey(rawAttribute) || rawAttribute;
-  const expanded = propagateImplications(knownAttributes);
+  return isRedundantExpanded(attribute, propagateImplications(knownAttributes));
+}
+
+function isRedundantExpanded(attribute, expanded) {
   if (expanded[attribute]) {
     return true;
   }
@@ -2642,10 +2768,10 @@ export function isRedundant(rawAttribute, knownAttributes = {}) {
 
 export function getAvailableQuestions(attributes, knownAttributes = {}, category = "anything") {
   const expanded = propagateImplications(knownAttributes);
-  return attributes.filter((attribute) => {
-    if (isRedundant(attribute, expanded)) return false;
-    if (!meetsRequirements(attribute, expanded, category)) return false;
-    return true;
+  return attributes.filter((rawAttribute) => {
+    const attribute = canonicalizeAttributeKey(rawAttribute) || rawAttribute;
+    return !isRedundantExpanded(attribute, expanded) &&
+      meetsExpandedRequirements(attribute, expanded, category);
   });
 }
 

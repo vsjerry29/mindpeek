@@ -5,6 +5,7 @@ import {
 } from "./entityValidator.js";
 import { normalizeKey } from "./normalizer.js";
 import { TRUST_LEVELS } from "./schema.js";
+import { extractDistinctiveTraits } from "./traitEvidence.js";
 
 const COUNTRY_QID_MAP = {
   Q668: { origin_india: true, origin_asia: true },
@@ -141,6 +142,7 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
     attrs.origin_europe = true;
   }
   if (/\b(italian|italy|rome|milan)\b/.test(lower)) {
+    attrs.origin_italy = true;
     attrs.origin_europe = true;
   }
   if (/\b(swiss|switzerland|iceland|finnish|finland)\b/.test(lower)) {
@@ -356,18 +358,16 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
     attrs.ancient_pre1900 = true;
   }
 
-  const yearMatch = lower.match(/\b(19\d{2}|20[0-2]\d)\b/);
+  const yearMatch = categoryHint === "movies" &&
+    lower.match(/\b(18\d{2}|19\d{2}|20\d{2})\s+(?:(?:indian|american|british|hindi|english|french|german|romantic|comedy|drama|animated|feature|television|live-action)\s+){0,5}(?:film|movie|series)\b/);
   if (yearMatch) {
     const year = Number(yearMatch[1]);
-    if (attrs.human && !/\bdied\b|\b\d{4}\s*[–-]\s*\d{4}\b/.test(lower)) {
-      attrs.alive = true;
-    }
-    attrs.released_after_2010 = year >= 2010;
-    attrs.released_after_2020 = year >= 2020;
+    attrs.released_after_2010 = year > 2010;
+    attrs.released_after_2020 = year > 2020;
     attrs.released_before_1995 = year < 1995;
   }
 
-  return attrs;
+  return { ...attrs, ...extractDistinctiveTraits(lower, categoryHint) };
 }
 
 export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") {
@@ -466,14 +466,14 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
     attrs.scientist = true;
   }
   if (pubYear !== null) {
-    attrs.released_after_2010 = pubYear >= 2010;
-    attrs.released_after_2020 = pubYear >= 2020;
+    attrs.released_after_2010 = pubYear > 2010;
+    attrs.released_after_2020 = pubYear > 2020;
     attrs.released_before_1995 = pubYear < 1995;
   }
   if (inceptionYear !== null) {
     if (inceptionYear < 1900) attrs.ancient_pre1900 = true;
     if (inceptionYear < 1970) attrs.founded_before_1970 = true;
-    attrs.released_after_2010 = inceptionYear >= 2010;
+    attrs.released_after_2010 = inceptionYear > 2010;
   }
   if (attrs.human) {
     if (deathYear !== null) {
@@ -622,7 +622,7 @@ export class ExternalKnowledgeRetriever {
 
   async _fetchJsonDetailed(url) {
     if (typeof this.fetchFn !== "function") return { ok: false, data: null };
-    if (Date.now() < this.externalCooldownUntil) {
+    if (this.isCoolingDown()) {
       return { ok: false, rateLimited: true, data: null };
     }
     try {
@@ -632,7 +632,11 @@ export class ExternalKnowledgeRetriever {
       });
       if (!res?.ok) {
         if (res?.status === 429 || res?.status === 503) {
-          this.externalCooldownUntil = Date.now() + 8_000;
+          const retryAfter = res.headers?.get?.("retry-after");
+          const retryMs = /^\d+(?:\.\d+)?$/.test(retryAfter || "")
+            ? Number(retryAfter) * 1000
+            : Date.parse(retryAfter || "") - Date.now();
+          this.externalCooldownUntil = Date.now() + Math.max(8_000, retryMs || 0);
         }
         return { ok: false, status: res?.status || 0, data: null };
       }
@@ -641,6 +645,10 @@ export class ExternalKnowledgeRetriever {
     } catch {
       return { ok: false, data: null };
     }
+  }
+
+  isCoolingDown() {
+    return Date.now() < this.externalCooldownUntil;
   }
 
   async _fetchJson(url) {
@@ -682,7 +690,32 @@ export class ExternalKnowledgeRetriever {
     });
   }
 
-  async _fetchWikipediaFallback(query, category = "anything", { descriptiveConceptQuery = false } = {}) {
+  async _fetchWikipediaFallback(query, category = "anything", {
+    descriptiveConceptQuery = false,
+    batchExtracts = false,
+  } = {}) {
+    if (batchExtracts) {
+      const params = new URLSearchParams({
+        action: "query", generator: "search", gsrsearch: query, gsrnamespace: "0", gsrlimit: "8",
+        prop: "extracts|description|pageprops", exintro: "1", explaintext: "1", exlimit: "8",
+        ppprop: "disambiguation|wikibase_item", format: "json", formatversion: "2",
+      });
+      const response = await this._fetchJsonDetailed(`https://en.wikipedia.org/w/api.php?${params}`);
+      const pages = response.data?.query?.pages || [];
+      return {
+        ok: response.ok,
+        entities: pages
+          .sort((a, b) => a.index - b.index)
+          .filter((page) => page.title && page.extract && !Object.hasOwn(page.pageprops || {}, "disambiguation"))
+          .map((page) => this._buildWikipediaCandidate({
+            title: page.title,
+            description: page.description,
+            extract: page.extract,
+            wikibase_item: page.pageprops?.wikibase_item,
+          }, category))
+          .filter((entity) => validateEntityForCategory(entity, category).valid),
+      };
+    }
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       query
     )}&format=json&srlimit=4`;
@@ -693,10 +726,10 @@ export class ExternalKnowledgeRetriever {
 
     const collected = [];
     let hadFetchError = false;
-    for (const hit of hits.slice(0, descriptiveConceptQuery ? 4 : 2)) {
-      const topTitle = hit?.title;
-      if (!topTitle) continue;
-      const sumResp = await this._fetchWikipediaSummary(topTitle);
+    const titles = hits.slice(0, descriptiveConceptQuery ? 4 : 2).map((hit) => hit?.title).filter(Boolean);
+    const summaries = await Promise.all(titles.map((title) => this._fetchWikipediaSummary(title)));
+    for (const [index, sumResp] of summaries.entries()) {
+      const topTitle = titles[index];
       if (!sumResp.ok) {
         hadFetchError = true;
         continue;
@@ -704,43 +737,48 @@ export class ExternalKnowledgeRetriever {
       const sum = sumResp.data;
       if (!sum || sum.type === "disambiguation") continue;
 
-      const extractText = `${sum.description || ""} ${sum.extract || ""}`.trim();
-      const attrs = extractTraitsFromTextDescription(extractText, category);
-      const label = sum.title || topTitle;
-      const key = normalizeKey(label);
-
-      const built = {
-        id: `wiki_${key}`,
-        label,
-        aliases: query && !descriptiveConceptQuery && normalizeKey(query) !== key ? [query] : [],
-        category,
-        types: [category],
-        attributes: attrs,
-        metadata: {
-          popularity: 42,
-          sourceConfidence: 0.86,
-          trustLevel: TRUST_LEVELS.VERIFIED_EXTERNAL,
-          summary: String(sum.description || sum.extract || "").slice(0, 120),
-          wikipediaTitle: label,
-          sources: [
-            {
-              name: "wikipedia",
-              title: label,
-              url: sum.content_urls?.desktop?.page || "",
-            },
-          ],
-          retrievedAt: new Date().toISOString(),
-        },
-      };
+      const built = this._buildWikipediaCandidate({ ...sum, title: sum.title || topTitle }, category);
 
       const nameOk = descriptiveConceptQuery || isAcceptableSearchMatch(query, built);
       if (validateEntityForCategory(built, category).valid && nameOk) {
+        if (!descriptiveConceptQuery && normalizeKey(query) !== normalizeKey(built.label)) {
+          built.aliases.push(query);
+        }
         collected.push(built);
         if (!descriptiveConceptQuery || collected.length >= 3) break;
       }
     }
 
     return { ok: !hadFetchError || collected.length > 0, entities: collected };
+  }
+
+  _buildWikipediaCandidate(page, category) {
+    const label = page.title;
+    const text = `${page.description || ""} ${page.extract || ""}`.trim();
+    const attributes = extractTraitsFromTextDescription(text, category);
+    return {
+      id: `wiki_${normalizeKey(label)}`,
+      label,
+      aliases: [],
+      category,
+      types: [category],
+      attributes,
+      metadata: {
+        popularity: 42,
+        sourceConfidence: 0.86,
+        trustLevel: TRUST_LEVELS.VERIFIED_EXTERNAL,
+        summary: String(page.description || page.extract || "").slice(0, 140),
+        wikipediaTitle: label,
+        wikidataId: page.wikibase_item,
+        sources: [{
+          name: "wikipedia",
+          title: label,
+          url: page.content_urls?.desktop?.page ||
+            `https://en.wikipedia.org/wiki/${encodeURIComponent(label.replace(/ /g, "_"))}`,
+        }],
+        retrievedAt: new Date().toISOString(),
+      },
+    };
   }
 
   _isDescriptiveConceptQuery(query) {
@@ -755,15 +793,15 @@ export class ExternalKnowledgeRetriever {
     );
   }
 
-  async _retrieveSingleQuery(query, category, knowledgeBase) {
-    const cacheKey = `${category}::${normalizeKey(query)}`;
+  async _retrieveSingleQuery(query, category, knowledgeBase, descriptive = false) {
+    const descriptiveConceptQuery = descriptive || this._isDescriptiveConceptQuery(query);
+    const cacheKey = `${category}::${descriptiveConceptQuery ? "description" : "name"}::${normalizeKey(query)}`;
     const cached = this.queryCache.get(cacheKey);
     const activeTtl = cached?.ttlMs ?? this.cacheTtlMs;
     if (cached && Date.now() - cached.ts < activeTtl) {
       return cached.entities;
     }
 
-    const descriptiveConceptQuery = this._isDescriptiveConceptQuery(query);
     const found = [];
     let remoteSucceeded = true;
 
@@ -816,13 +854,14 @@ export class ExternalKnowledgeRetriever {
     if (found.length === 0) {
       const wikiRes = await this._fetchWikipediaFallback(query, category, {
         descriptiveConceptQuery,
+        batchExtracts: descriptive,
       });
       if (!wikiRes.ok) remoteSucceeded = false;
       found.push(...wikiRes.entities);
     }
 
     const deduped = deduplicateCandidates(found);
-    if (knowledgeBase && deduped.length > 0) {
+    if (knowledgeBase && !descriptiveConceptQuery && deduped.length > 0) {
       knowledgeBase.addMany(deduped);
     }
     // Never cache empty failures when remote API failed/rate-limited; shorter TTL for valid empty hits
@@ -874,6 +913,7 @@ export class ExternalKnowledgeRetriever {
 
   async searchAndRetrieve({
     queries = [],
+    descriptiveQueries = [],
     category = "anything",
     knowledgeBase = null,
     knownAttributes = null,
@@ -885,9 +925,10 @@ export class ExternalKnowledgeRetriever {
     );
     if (cleanQueries.length === 0) return [];
 
-    const batches = await Promise.all(
-      cleanQueries.map((query) => this._retrieveSingleQuery(query, category, knowledgeBase))
-    );
+    const describes = new Set(descriptiveQueries);
+    const batches = await Promise.all(cleanQueries.map((query) =>
+      this._retrieveSingleQuery(query, category, knowledgeBase, describes.has(query))
+    ));
 
     let combined = deduplicateCandidates(batches.flat()).filter(
       (ent) => validateEntityForCategory(ent, category).valid

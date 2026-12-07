@@ -182,6 +182,7 @@ export class TursoKnowledgeSync {
             }
             alters.push({ sql: "CREATE INDEX IF NOT EXISTS idx_kb_ent_cat_pop ON kb_entities (category, popularity DESC)" });
             alters.push({ sql: "CREATE INDEX IF NOT EXISTS idx_kb_attr_pop ON kb_attribute_index (category, attribute, value, popularity DESC)" });
+            alters.push({ sql: "CREATE INDEX IF NOT EXISTS idx_kb_attr_lookup ON kb_attribute_index (attribute, category, entity_id)" });
             if (alters.length > 0) {
               await this.turso.executeBatch(alters);
             }
@@ -437,9 +438,11 @@ export class TursoKnowledgeSync {
   } = {}) {
     if (!this.enabled) return [];
     const targetCat = category && category !== "anything" ? category : null;
-    const pos = [...new Set((positiveAttrs || []).filter(Boolean))].slice(0, 8);
-    const neg = [...new Set((negativeAttrs || []).filter(Boolean))].slice(0, 8);
-    const cacheSig = `${targetCat || "anything"}::+${pos.sort().join(",")}::-${neg.sort().join(",")}`;
+    const pos = [...new Set((positiveAttrs || []).filter(Boolean))].slice(0, 24).sort();
+    const neg = [...new Set((negativeAttrs || []).filter(Boolean))].slice(0, 24).sort();
+    const excluded = [...new Set(excludeIds)].slice(0, 80).sort();
+    const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 220, 1), 220);
+    const cacheSig = JSON.stringify([targetCat, pos, neg, excluded, safeLimit]);
     const cached = this.turnQueryCache.get(cacheSig);
     if (cached && Date.now() - cached.ts < 60_000) {
       return cached.entities.filter((e) => !excludeIds.includes(e.id));
@@ -447,8 +450,11 @@ export class TursoKnowledgeSync {
 
     try {
       await this.initRemote();
-      const safeLimit = Math.min(Math.max(Number(limit) || 220, 20), 280);
       const allAttrs = [...new Set([...pos, ...neg])];
+      const fallbackBudget = allAttrs.length === 0 ? safeLimit : Math.floor(safeLimit * 0.15);
+      const exclusion = (column) => excluded.length
+        ? ` AND ${column} NOT IN (${excluded.map(() => "?").join(",")})`
+        : "";
       const stmts = [];
 
       if (allAttrs.length > 0) {
@@ -470,26 +476,27 @@ export class TursoKnowledgeSync {
                        (SUM(CASE ${scoreParts.join(" ")} ELSE 0 END) * 1000 + e.popularity) AS rank_score
                 FROM kb_attribute_index a
                 INNER JOIN kb_entities e ON e.id = a.entity_id
-                WHERE ${catFilter} AND a.attribute IN (${attrPh})
+                WHERE ${catFilter} AND a.attribute IN (${attrPh})${exclusion("e.id")}
                 GROUP BY e.id
-                ORDER BY rank_score DESC
+                ORDER BY rank_score DESC, e.id
                 LIMIT ?`,
-          args: [...scoreArgs, ...catArgs, ...allAttrs, safeLimit],
+          args: [...scoreArgs, ...catArgs, ...allAttrs, ...excluded, safeLimit - fallbackBudget],
         });
       }
 
-      if (targetCat) {
+      if (targetCat && fallbackBudget > 0) {
         stmts.push({
-          sql: "SELECT entity_json FROM kb_entities WHERE category = ? ORDER BY popularity DESC LIMIT ?",
-          args: [targetCat, allAttrs.length > 0 ? 45 : safeLimit],
+          sql: `SELECT entity_json FROM kb_entities WHERE category = ?${exclusion("id")} ORDER BY popularity DESC, id LIMIT ?`,
+          args: [targetCat, ...excluded, fallbackBudget],
         });
-      } else {
+      } else if (!targetCat) {
         const cats = ["characters", "movies", "animals", "objects", "places", "brands", "food", "anything"];
-        const perCat = allAttrs.length > 0 ? 6 : Math.ceil(safeLimit / cats.length);
-        for (const c of cats) {
+        for (const [index, c] of cats.entries()) {
+          const perCat = Math.floor(fallbackBudget / cats.length) + Number(index < fallbackBudget % cats.length);
+          if (perCat === 0) break;
           stmts.push({
-            sql: "SELECT entity_json FROM kb_entities WHERE category = ? ORDER BY popularity DESC LIMIT ?",
-            args: [c, perCat],
+            sql: `SELECT entity_json FROM kb_entities WHERE category = ?${exclusion("id")} ORDER BY popularity DESC, id LIMIT ?`,
+            args: [c, ...excluded, perCat],
           });
         }
       }
@@ -500,11 +507,16 @@ export class TursoKnowledgeSync {
       for (const out of outputs || []) {
         for (const row of out?.rows || []) {
           try {
-            const parsed = JSON.parse(row.entity_json);
-            if (!parsed?.id || seen.has(parsed.id)) continue;
-            if (!validateStoredEntity(parsed, targetCat).valid) continue;
-            seen.add(parsed.id);
-            valid.push(parsed);
+            const remote = JSON.parse(row.entity_json);
+            if (!remote?.id || seen.has(remote.id)) continue;
+            if (!validateStoredEntity(remote, targetCat).valid) continue;
+            const local = remote.id.startsWith("wd_") ? this.knowledgeBase.get?.(remote.id) : null;
+            const useLocal = local?.category === remote.category &&
+              local.metadata?.trustLevel === "verified_external" &&
+              ((local.metadata?.reviewedProfileRevision || 0) > (remote.metadata?.reviewedProfileRevision || 0) ||
+                Date.parse(local.metadata?.retrievedAt) > (Date.parse(remote.metadata?.retrievedAt) || 0));
+            seen.add(remote.id);
+            valid.push(useLocal ? local : remote);
           } catch {
             // Skip corrupt JSON
           }

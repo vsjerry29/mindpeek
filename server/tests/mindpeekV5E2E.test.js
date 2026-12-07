@@ -417,6 +417,9 @@ function buildRichSparseFixtures() {
     mk("fix_any_doppler", "Doppler effect", "anything", 58, {
       scientific_phenomenon: true,
       psychological_effect: false,
+      sound_effect: true,
+      light_effect: true,
+      motion_effect: true,
       abstract_concept: true,
       human: false,
       animal: false,

@@ -1,6 +1,7 @@
 import { ConfidenceCalibrator } from "./calibration.js";
 import { candidateEntropy } from "./entropy.js";
 import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
+import { DISTINCTIVE_TRAITS } from "../knowledge/traitEvidence.js";
 
 function clamp(value, min = 0, max = 1) {
   return Math.max(min, Math.min(max, value));
@@ -337,6 +338,36 @@ export class Guesser {
       metrics.unknownProbability <= 0.55 &&
       top.probability >= 0.18;
 
+    // A large pool of sparse records can dilute the posterior even when only one
+    // verified candidate explains several distinct, confirmed clues.
+    const strongRelativeLead = metrics.rawPosterior >= 0.18 && top.strongSupportingClues >= 5 &&
+      (!ranked[1] || ranked[1].probability < top.probability * 0.25);
+    const canTestGroundedLead =
+      (questionsRemaining === 0 || strongRelativeLead || (informationGain <= 0.055 && lookaheadGain <= 0.085)) &&
+      questionsAsked >= this.minimumQuestions &&
+      questionsAsked < maxQuestions && rejectedHistory.length === 0 &&
+      top.entity.metadata?.trustLevel === "verified_external" &&
+      metrics.strongContradictions === 0 && top.strongSupportingClues >= 4 &&
+      metrics.independentSupportClusters >= 4 &&
+      metrics.unknownProbability <= 0.2 &&
+      (!ranked[1] || ranked[1].probability < top.probability * 0.52);
+    let groundedLead = false;
+    if (canTestGroundedLead) {
+      const sameCategory = candidatePool.getAll().filter(({ entity }) => entity.category === top.entity.category);
+      const distinctiveRules = DISTINCTIVE_TRAITS[top.entity.category] || {};
+      const matching = candidatePool.answersHistory.filter(({ attribute, answer }) => {
+        if (answer !== "YES" || top.entity.attributes?.[attribute] !== true) return false;
+        if (Object.hasOwn(distinctiveRules, attribute)) return true;
+        if (sameCategory.length < 30) return false;
+        const support = sameCategory.filter(({ entity }) => entity.attributes?.[attribute] === true).length;
+        return support <= sameCategory.length * 0.15;
+      });
+      groundedLead = new Set(matching.map(({ cluster }) => cluster)).size >= 2 &&
+        sameCategory.every((candidate) => candidate === top ||
+          candidate.strongContradictions > 0 ||
+          matching.some(({ attribute }) => candidate.entity.attributes?.[attribute] !== true));
+    }
+
     const exhaustedPostRejectLead =
       questionsRemaining === 0 &&
       questionsAsked < maxQuestions &&
@@ -387,7 +418,7 @@ export class Guesser {
     if (
       metrics.unknownProbability > this.maxUnknownProbability &&
       !exhaustedPostRejectLead &&
-      !uniqueExhaustedLead
+      !uniqueExhaustedLead && !groundedLead
     ) {
       return {
         ...baseOut,
@@ -447,22 +478,30 @@ export class Guesser {
             metrics.unknownProbability <= 0.32 &&
             top.probability >= 0.22 &&
             metrics.calibratedConfidence >= 0.24)
-        : metrics.calibratedConfidence >= 0.56 &&
+        : (
+          metrics.calibratedConfidence >= 0.56 &&
           metrics.rawPosterior >= 0.56 &&
           metrics.supportingClues >= 4 &&
           metrics.independentSupportClusters >= 2 &&
           metrics.unknownProbability <= 0.32 &&
-          top.probability >= 0.32 &&
-          gap >= Math.max(0.2, this.gapThreshold));
+          gap >= Math.max(0.2, this.gapThreshold)
+        ) || (
+          questionsAsked < maxQuestions &&
+          metrics.calibratedConfidence >= 0.50 &&
+          top.strongSupportingClues >= 5 &&
+          metrics.independentSupportClusters >= 4 &&
+          metrics.unknownProbability <= 0.25 &&
+          gap >= Math.max(0.27, this.gapThreshold)
+        ));
 
-    if (multiSignalReady || exhaustedDecisiveLead) {
+    if (multiSignalReady || exhaustedDecisiveLead || groundedLead) {
       return {
         ...baseOut,
         shouldGuess: true,
         shouldStopUncertain: false,
         reason: multiSignalReady
           ? "multi_signal_confidence_met"
-          : "decisive_lead_no_more_splitting_clues",
+          : groundedLead ? "verified_distinctive_evidence" : "decisive_lead_no_more_splitting_clues",
       };
     }
 

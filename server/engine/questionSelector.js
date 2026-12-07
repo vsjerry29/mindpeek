@@ -1,6 +1,22 @@
 import { candidateEntropy, entropy } from "./entropy.js";
 import { DEFAULT_RELIABILITY, getLikelihood, getTruthValue } from "./probability.js";
-import { getAvailableQuestions, propagateImplications } from "./questionGraph.js";
+import { getAvailableQuestions, getQuestionAnswerability } from "./questionGraph.js";
+
+function rankFollowups(candidates, attributes) {
+  return attributes.map((attribute) => {
+    let yes = 0;
+    let no = 0;
+    for (const { entity, probability } of candidates) {
+      const truth = getTruthValue(entity, attribute);
+      if (truth === true) yes += probability;
+      else if (truth === false) no += probability;
+    }
+    return { attribute, score: Math.min(yes, no) * getQuestionAnswerability(attribute) };
+  })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ attribute }) => attribute);
+}
 
 function computeSplitDistribution(
   candidates,
@@ -130,7 +146,7 @@ function estimateFollowupGain({
   );
 
   let bestGain = 0;
-  for (const attr of followupAttributes.slice(0, 5)) {
+  for (const attr of rankFollowups(normFocused, followupAttributes)) {
     const split = computeSplitDistribution(
       normFocused,
       normUnknown,
@@ -142,7 +158,7 @@ function estimateFollowupGain({
     let branchTotalGain = immediateGain;
 
     if (depthRemaining > 1 && focused.length <= 10) {
-      const remainingAttrs = followupAttributes.filter((a) => a !== attr).slice(0, 4);
+      const remainingAttrs = followupAttributes.filter((a) => a !== attr);
       const yGain =
         split.yesProb > 0.08
           ? estimateFollowupGain({
@@ -188,6 +204,7 @@ export function evaluateQuestionInformationGain(
     lookaheadDepth = 1,
     allAttributes = null,
     knownAttributes = null,
+    category = "anything",
   } = {}
 ) {
   const candidates = candidatePool.getAll();
@@ -243,19 +260,20 @@ export function evaluateQuestionInformationGain(
 
   if (
     lookaheadDepth >= 2 &&
+    depth1Gain > 0.005 &&
     !customExtractor &&
     workingCandidates.length >= 2 &&
     Array.isArray(allAttributes) &&
     allAttributes.length > 1
   ) {
     const baseKnown = knownAttributes || {};
-    const yesKnown = propagateImplications({ ...baseKnown, [attribute]: "YES" });
-    const noKnown = propagateImplications({ ...baseKnown, [attribute]: "NO" });
+    const yesKnown = { ...baseKnown, [attribute]: "YES" };
+    const noKnown = { ...baseKnown, [attribute]: "NO" };
 
-    const yesFollowups = getAvailableQuestions(allAttributes, yesKnown).filter(
+    const yesFollowups = getAvailableQuestions(allAttributes, yesKnown, category).filter(
       (a) => a !== attribute
     );
-    const noFollowups = getAvailableQuestions(allAttributes, noKnown).filter(
+    const noFollowups = getAvailableQuestions(allAttributes, noKnown, category).filter(
       (a) => a !== attribute
     );
 
@@ -305,7 +323,7 @@ export function selectBestQuestion(candidatePool, attributes = [], options = {})
   }
 
   if ((options.lookaheadDepth ?? 1) >= 2 && rankedDepth1.length > 1) {
-    // Run bounded lookahead on the top-ranked candidates (top 10 depth-1 questions + broad tier parents)
+    // Simulate only the strongest first questions. Their answers can unlock new follow-ups.
     const shortlist = [...rankedDepth1]
       .sort((a, b) => b.informationGain - a.informationGain)
       .slice(0, 6)
@@ -317,7 +335,7 @@ export function selectBestQuestion(candidatePool, attributes = [], options = {})
       }
       return evaluateQuestionInformationGain(candidatePool, item.attribute, {
         ...options,
-        allAttributes: attributes,
+        allAttributes: options.followupAttributes || attributes,
       });
     });
 

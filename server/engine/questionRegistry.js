@@ -61,6 +61,8 @@ export const GEOGRAPHY_TREE = {
         "origin_pakistan",
         "origin_thailand",
         "origin_indonesia",
+        "origin_timor_leste",
+        "origin_yemen",
         "origin_turkey",
       ],
     },
@@ -90,11 +92,11 @@ export const GEOGRAPHY_TREE = {
     },
     origin_southeast_asia: {
       continent: "origin_asia",
-      countries: ["origin_singapore", "origin_thailand", "origin_indonesia"],
+      countries: ["origin_singapore", "origin_thailand", "origin_indonesia", "origin_timor_leste"],
     },
     origin_middle_east: {
       continent: "origin_asia",
-      countries: ["origin_turkey"],
+      countries: ["origin_turkey", "origin_yemen"],
     },
   },
   subnational: {
@@ -195,13 +197,16 @@ const COUNTRY_ENTITY_TOKENS = [
   { key: "denmark", label: "Denmark", regex: /\b(denmark|danish|dane)\b/i },
   { key: "sweden", label: "Sweden", regex: /\b(sweden|swedish|swede)\b/i },
   { key: "norway", label: "Norway", regex: /\b(norway|norwegian)\b/i },
-  { key: "india", label: "India", regex: /\b(india|indian)\b(?!.*south india)/i },
+  { key: "india", label: "India", regex: /\b(india|indian)\b(?!\s+ocean\b|.*south india)/i },
   { key: "south_india", label: "South India", regex: /\b(south india|south indian)\b/i },
   { key: "china", label: "China", regex: /\b(china|chinese)\b(?!.*language)/i },
   { key: "japan", label: "Japan", regex: /\b(japan|japanese)\b(?!.*language)/i },
   { key: "korea", label: "South Korea", regex: /\b(south korea|korean)\b(?!.*language)/i },
   { key: "sri_lanka", label: "Sri Lanka", regex: /\b(sri lanka|sri lankan)\b/i },
   { key: "singapore", label: "Singapore", regex: /\b(singapore|singaporean)\b/i },
+  { key: "thailand", label: "Thailand", regex: /\b(thailand|thai)\b/i },
+  { key: "timor_leste", label: "Timor-Leste", regex: /\b(timor[- ]leste|east timor)\b/i },
+  { key: "yemen", label: "Yemen", regex: /\b(yemen|yemeni)\b/i },
   { key: "australia", label: "Australia", regex: /\b(australia|australian)\b/i },
 ];
 
@@ -213,7 +218,8 @@ const CONTINENT_RULES = [
   ["origin_oceania", /\b(oceania|australia or new zealand|new zealand)\b/i],
   ["origin_east_asia", /\b(east asia|east asian)\b/i],
   ["origin_south_asia", /\b(south asia|south asian|indian subcontinent)\b/i],
-  ["origin_asia", /\b(asia|asian)\b(?!.*south india|.*east asia|.*south asia)/i],
+  ["origin_southeast_asia", /\b(southeast asia|southeast asian)\b/i],
+  ["origin_asia", /(?<!east )(?<!south )\b(asia|asian)\b/i],
   ["origin_africa", /\b(africa|african)\b/i],
   ["argentine", /\b(argentina|argentine|argentinian)\b/i],
   ["portuguese", /\b(portugal|portuguese)\b/i],
@@ -251,6 +257,10 @@ const NON_GEO_PREDICATE_RULES = [
   ["bird", /\bbird\b/i, "taxonomy"],
   ["reptile", /\breptile\b/i, "taxonomy"],
   ["amphibian", /\bamphibian\b/i, "taxonomy"],
+  ["aquatic", /\blive in water\b/i, "habitat"],
+  ["cave_dwelling", /\blive in caves?\b/i, "habitat"],
+  ["lives_in_fresh_water", /\blive in fresh ?water\b/i, "habitat"],
+  ["mountain_animal", /\blive in (?:the )?mountains?\b/i, "habitat"],
   ["fish", /\bis it a fish\b|\bkind of fish\b/i, "taxonomy"],
   ["invertebrate", /\binsect\b|\bspider\b|\binvertebrate\b|\bno backbone\b/i, "taxonomy"],
   ["herbivore", /\beat plants\b|\bherbivore\b/i, "diet"],
@@ -295,6 +305,7 @@ const RELATIONSHIP_PREFIXES = [
   { rel: "residence", prefix: "residence_", regex: /\b(live in|lived in|reside in|residence|based in)\b/i },
   { rel: "story_setting", prefix: "set_in_", regex: /\b(story set|set in|takes place in|story happen)\b/i },
   { rel: "filming_location", prefix: "filmed_in_", regex: /\b(filmed in|shot in)\b/i },
+  { rel: "official_language", prefix: "official_", regex: /\bofficial languages?\b/i },
   { rel: "spoken_language", prefix: "language_", regex: /\b(language|spoken in|speak|in tamil|in hindi|in english|in japanese|in korean)\b/i },
 ];
 
@@ -430,6 +441,7 @@ export function detectSpatialRelationship(questionText = "", attributeHint = nul
     if (hint.startsWith("residence_")) return { relationship: "residence", prefix: "residence_" };
     if (hint.startsWith("set_in_")) return { relationship: "story_setting", prefix: "set_in_" };
     if (hint.startsWith("filmed_in_")) return { relationship: "filming_location", prefix: "filmed_in_" };
+    if (hint === "official_portuguese") return { relationship: "official_language", prefix: "official_" };
     if (hint.startsWith("language_") || hint === "english_widely_spoken") {
       return { relationship: "spoken_language", prefix: "language_" };
     }
@@ -440,6 +452,10 @@ export function detectSpatialRelationship(questionText = "", attributeHint = nul
 
   for (const rule of RELATIONSHIP_PREFIXES) {
     if (rule.regex.test(cleanQ)) {
+      if (rule.prefix === "residence_" &&
+          NON_GEO_PREDICATE_RULES.some(([, pattern, scope]) => scope === "habitat" && pattern.test(cleanQ))) {
+        continue;
+      }
       return { relationship: rule.rel, prefix: rule.prefix };
     }
   }

@@ -3,6 +3,81 @@ import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
 import { getQuestionDefinition, propagateImplications } from "./questionGraph.js";
 import { canonicalizeAttributeKey, resolveCanonicalQuestion } from "./questionRegistry.js";
 
+const DISCOVERY_REGIONS = [
+  ["origin_egypt", "Egyptian"], ["origin_yemen", "Yemen"], ["origin_italy", "Italian"],
+  ["origin_thailand", "Thai"], ["origin_india", "Indian"], ["origin_pakistan", "Pakistan"],
+  ["origin_japan", "Japanese"], ["origin_korea", "Korean"], ["origin_us", "American"],
+  ["origin_uk", "British"], ["origin_france", "French"], ["origin_germany", "German"],
+  ["origin_southeast_asia", "Southeast Asia"], ["origin_africa", "African"],
+  ["origin_europe", "European"], ["origin_asia", "Asian"],
+];
+
+const DISCOVERY_TERMS = {
+  characters: {
+    lived_in_ancient_times: "ancient", philosopher: "philosopher", mathematician: "mathematician",
+    criminal_role: "assassin", villain_antagonist: "villain", scientist: "scientist", historical: "historical",
+    actress: "actress", footballer: "footballer", actor: "actor", director: "film director",
+    musician: "musician", writer: "writer", politician: "politician", fictional: "fictional character",
+    live_action: "live-action", tv_series: "television series", animated: "animated",
+  },
+  animals: {
+    cave_dwelling: "cave", spiral_horns: "spiral horns", mountain_animal: "mountain",
+    amphibian: "amphibian", lives_in_fresh_water: "freshwater", aquatic: "aquatic",
+    has_horns_antlers: "horned", herbivore: "herbivorous", carnivore: "carnivorous",
+    mammal: "mammal", bird: "bird", reptile: "reptile", wild_animal: "wild animal",
+  },
+  objects: {
+    measures_area: "measures area", mechanical_tool: "mechanical",
+    measuring_tool: "measuring instrument", construction_tool: "surveying tool",
+    musical_instrument: "musical instrument", ancient_pre1900: "historical",
+    handheld: "handheld", metallic: "metal", electronic: "electronic",
+  },
+  places: {
+    archipelago: "archipelago", sovereign_country: "country", island_place: "island",
+    water_body: "body of water", desert_dry: "arid", cold_climate: "cold",
+    capital_city: "capital city", city: "city", natural_feature: "natural feature",
+  },
+  movies: {
+    language_hindi: "Hindi", language_tamil: "Tamil", language_korean: "Korean",
+    set_in_india: "set in India", genre_romance: "romantic", genre_crime_gangster: "crime",
+    genre_drama: "drama", genre_horror: "horror", genre_comedy: "comedy",
+    released_after_2020: "2020s", released_after_2010: "2010s",
+    tv_series: "television series", animated: "animated", movie: "film",
+  },
+  brands: {
+    stationery_brand: "notebook stationery", enterprise_software_brand: "enterprise software",
+    open_source_brand: "open source", watch_jewelry: "watchmaker", luxury_segment: "luxury",
+    automotive_brand: "automaker", food_brand: "food", apparel_brand: "apparel",
+    tech_brand: "technology company", outdoor_gear: "outdoor gear",
+  },
+  food: {
+    coconut_milk: "coconut milk", steamed_food: "steamed", has_noodles_pasta: "noodle",
+    soup_or_stew: "soup", fermented: "fermented", spicy: "spicy", contains_meat: "meat",
+    baked_bread_pastry: "pastry", vegetarian_friendly: "vegetarian", sweet: "sweet",
+    savory: "savory", beverage: "drink",
+  },
+  anything: {
+    heat_effect: "heat", involves_liquid: "liquid", involves_vapor: "vapor",
+    light_effect: "optical", sound_effect: "acoustic", motion_effect: "relative motion",
+    scientific_phenomenon: "physical phenomenon", psychological_effect: "psychological effect",
+    abstract_concept: "concept",
+  },
+};
+
+const DISCOVERY_SUBJECTS = {
+  characters: "person", animals: "animal", objects: "tool", places: "place",
+  movies: "film", brands: "company", food: "dish",
+};
+const SUBJECT_TERMS = {
+  characters: ["fictional character", "philosopher", "mathematician"],
+  animals: ["amphibian", "mammal", "bird", "reptile", "wild animal"],
+  objects: ["measuring instrument", "surveying tool", "musical instrument"],
+  places: ["archipelago", "country", "island", "capital city", "city"],
+  movies: ["film", "television series"],
+  brands: ["technology company"],
+  food: ["soup", "pastry", "drink"],
+};
+
 /**
  * Maintains the authoritative V4 unified semantic evidence state for a gameplay session.
  * Cleanly separates explicit user-provided answers, probabilistic clues, logical inferences,
@@ -31,7 +106,7 @@ export function buildSessionEvidenceState({
   for (let i = 0; i < (answers || []).length; i++) {
     const item = answers[i];
     const q = item?.question || "";
-    const rawAttr = item?.questionId || item?.attribute || null;
+    const rawAttr = item?.attribute || item?.questionId || null;
     const canon = resolveCanonicalQuestion(q, rawAttr, category);
     const attr = canonicalizeAttributeKey(rawAttr) || canon.canonicalId || null;
     const norm = normalizeAnswer(item?.answer);
@@ -105,66 +180,26 @@ export function buildSessionEvidenceState({
   const conceptualHypotheses = updateConceptHypotheses(category, expandedKnown);
   const { unresolved, resolved } = getUnresolvedSemanticDimensions(category, expandedKnown);
 
-  // Build grounded multi-facet external search hints strictly from positive facts (never dummy candidates)
-  const regionTerms = [];
-  if (expandedKnown.origin_us === "YES") regionTerms.push("American");
-  else if (expandedKnown.origin_uk === "YES") regionTerms.push("British");
-  else if (expandedKnown.origin_france === "YES") regionTerms.push("French");
-  else if (expandedKnown.origin_germany === "YES") regionTerms.push("German");
-  else if (expandedKnown.origin_india === "YES") regionTerms.push("Indian");
-  else if (expandedKnown.origin_japan === "YES") regionTerms.push("Japanese");
-  else if (expandedKnown.origin_korea === "YES") regionTerms.push("Korean");
-  else if (expandedKnown.origin_nordic === "YES") regionTerms.push("Nordic");
-  else if (expandedKnown.origin_oceania === "YES") regionTerms.push("Australian");
-  else if (expandedKnown.origin_africa === "YES") regionTerms.push("African");
-  else if (expandedKnown.origin_north_america === "YES") regionTerms.push("North American");
-  else if (expandedKnown.origin_europe === "YES") regionTerms.push("European");
-  else if (expandedKnown.origin_asia === "YES") regionTerms.push("Asian");
-
-  const facetTerms = [];
-  if (expandedKnown.fictional === "YES") facetTerms.push("fictional");
-  if (expandedKnown.human === "YES") facetTerms.push("real");
-  if (expandedKnown.live_action === "YES") facetTerms.push("live-action");
-  if (expandedKnown.animated === "YES") facetTerms.push("animated");
-  if (expandedKnown.tv_series === "YES") facetTerms.push("television series");
-  if (expandedKnown.movie === "YES") facetTerms.push("film");
-  if (expandedKnown.book_character === "YES") facetTerms.push("book");
-  if (expandedKnown.villain_antagonist === "YES") facetTerms.push("villain antagonist");
-  if (expandedKnown.criminal_role === "YES") facetTerms.push("criminal");
-  if (expandedKnown.actor === "YES") facetTerms.push("actor");
-  if (expandedKnown.director === "YES") facetTerms.push("director");
-  if (expandedKnown.musician === "YES") facetTerms.push("musician");
-  if (expandedKnown.scientist === "YES") facetTerms.push("scientist");
-  if (expandedKnown.footballer === "YES") facetTerms.push("footballer");
-  if (expandedKnown.cricketer === "YES") facetTerms.push("cricketer");
-  if (expandedKnown.mammal === "YES") facetTerms.push("mammal");
-  if (expandedKnown.aquatic === "YES") facetTerms.push("aquatic");
-  if (expandedKnown.herbivore === "YES") facetTerms.push("herbivorous");
-  if (expandedKnown.carnivore === "YES" || expandedKnown.carnivore === "PROBABLY_YES") facetTerms.push("carnivorous");
-  if (expandedKnown.bird === "YES") facetTerms.push("bird");
-  if (expandedKnown.measuring_tool === "YES") facetTerms.push("measuring tool");
-  if (expandedKnown.construction_tool === "YES") facetTerms.push("construction surveying tool");
-  if (expandedKnown.handheld === "YES") facetTerms.push("handheld");
-  if (expandedKnown.metallic === "YES") facetTerms.push("metal");
-  if (expandedKnown.ancient_pre1900 === "YES") facetTerms.push("traditional antique");
-  if (expandedKnown.musical_instrument === "YES") facetTerms.push("musical instrument");
-  if (expandedKnown.outdoor_gear === "YES") facetTerms.push("outdoor gear apparel");
-  if (expandedKnown.watch_jewelry === "YES") facetTerms.push("watchmaker");
-  if (expandedKnown.tech_brand === "YES") facetTerms.push("technology company");
-  if (expandedKnown.baked_bread_pastry === "YES") facetTerms.push("baked pastry");
-  if (expandedKnown.sweet === "YES") facetTerms.push("sweet dessert");
-  if (expandedKnown.savory === "YES") facetTerms.push("savory dish");
-  if (expandedKnown.island_place === "YES") facetTerms.push("island");
-  if (expandedKnown.cold_climate === "YES") facetTerms.push("cold");
-  if (expandedKnown.scientific_phenomenon === "YES") facetTerms.push("scientific phenomenon");
-  if (expandedKnown.psychological_effect === "YES") facetTerms.push("psychological phenomenon");
-
+  const searchTerms = DISCOVERY_TERMS[category] || DISCOVERY_TERMS.anything;
+  const isPositive = (key) => ["YES", "PROBABLY_YES"].includes(expandedKnown[key]);
+  const regions = DISCOVERY_REGIONS.filter(([key]) => isPositive(key));
+  const region = regions[0]?.[1];
+  const facts = Object.entries(searchTerms).filter(([key]) => isPositive(key));
+  const nouns = [...new Set(facts.map(([, term]) => term))];
   const fallbackSearchQueries = [];
-  const combinedTerms = [...regionTerms.slice(0, 1), ...facetTerms.slice(0, 3)];
-  if (combinedTerms.length >= 2) {
-    fallbackSearchQueries.push(`${combinedTerms.join(" ")} ${category !== "anything" ? category : ""}`.trim().toLowerCase());
-  } else if (facetTerms.length > 0) {
-    fallbackSearchQueries.push(`${facetTerms.slice(0, 2).join(" ")} ${category !== "anything" ? category : ""}`.trim().toLowerCase());
+  if (nouns.length > 0) {
+    const base = DISCOVERY_SUBJECTS[category];
+    if (base && !nouns.some((term) => SUBJECT_TERMS[category]?.includes(term))) {
+      nouns.push(base);
+    }
+    const core = nouns.slice(0, 3);
+    if (region) fallbackSearchQueries.push([region, ...core].join(" "));
+    if (category === "animals" && isPositive("cave_dwelling") && isPositive("amphibian")) {
+      fallbackSearchQueries.push([region, "cave salamander"].filter(Boolean).join(" "));
+    }
+    if (core.length >= 2) fallbackSearchQueries.push(core.join(" "));
+    if (nouns.length > 3) fallbackSearchQueries.push([region, nouns[0], ...nouns.slice(2, 4)].filter(Boolean).join(" "));
+    if (fallbackSearchQueries.length === 0 && answers.length >= 4) fallbackSearchQueries.push(nouns[0]);
   }
 
   return {

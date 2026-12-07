@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { KnowledgeBase } from "../knowledge/importer.js";
 import { CandidatePool } from "./candidates.js";
 import { Guesser } from "./guesser.js";
@@ -11,6 +12,7 @@ kb.addMany([
     aliases: ["Messi"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: true,
       argentine: true,
     },
@@ -22,6 +24,7 @@ kb.addMany([
     aliases: ["Ronaldo"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: true,
       argentine: false,
     },
@@ -33,6 +36,7 @@ kb.addMany([
     aliases: ["Tom Cruise"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: false,
       argentine: false,
     },
@@ -40,6 +44,7 @@ kb.addMany([
 ]);
 
 const pool = new CandidatePool(kb.getAllEntities());
+assert.equal(pool.size, 3);
 
 const guesser = new Guesser();
 
@@ -75,10 +80,12 @@ pool.applyEvidence(
 
 console.log("\nAFTER ARGENTINE = YES:");
 
-console.log(
+const decision =
   guesser.evaluate({
     candidatePool: pool,
     questionsAsked: 2,
     questionsRemaining: 1,
-  })
-);
+  });
+assert.equal(decision.candidate.id, "Q1");
+assert.equal(decision.shouldGuess, false);
+console.log(decision);

@@ -6,6 +6,7 @@ import { KnowledgeBase } from "./importer.js";
 import { validateStoredEntity } from "./migration.js";
 import { normalizeKey } from "./normalizer.js";
 import { TRUST_LEVELS } from "./schema.js";
+import { extractDistinctiveTraits } from "./traitEvidence.js";
 import { getGeographyLevel } from "../engine/questionRegistry.js";
 
 const USER_AGENT = "MindPeekV5Importer/1.0 (https://github.com/vsjerry29/mindpeek)";
@@ -40,6 +41,8 @@ export const COUNTRY_QID_TO_ATTR = {
   Q148: "origin_china",
   Q854: "origin_sri_lanka",
   Q334: "origin_singapore",
+  Q574: "origin_timor_leste",
+  Q805: "origin_yemen",
   Q843: "origin_pakistan",
   Q869: "origin_thailand",
   Q252: "origin_indonesia",
@@ -187,6 +190,17 @@ export const CATEGORY_IMPORT_SLICES = [
   { id: "any_elements_planets", category: "anything", srsearch: "haswbstatement:P31=Q11344|Q634|Q318", target: 250 },
   { id: "any_hist_events", category: "anything", srsearch: "haswbstatement:P31=Q13418847|Q1190554", target: 250 },
   { id: "any_games_sports_lang", category: "anything", srsearch: "haswbstatement:P31=Q131436|Q31629|Q9143", target: 400 },
+
+  // Coverage slices for branches that are poorly represented by general popularity queries.
+  { id: "tail_historical_thinkers", category: "characters", wikiCategories: ["Category:Ancient_Greek_philosophers", "Category:Ancient_Greek_mathematicians"], target: 180 },
+  { id: "tail_amphibians_and_cave_animals", category: "animals", wikiCategories: ["Category:Salamanders", "Category:Cave_animals", "Category:Amphibians_of_Europe"], target: 200 },
+  { id: "tail_measuring_instruments", category: "objects", wikiCategories: ["Category:Measuring_instruments", "Category:Surveying_instruments"], target: 180 },
+  { id: "tail_archipelagos", category: "places", wikiCategories: ["Category:Archipelagoes", "Category:Islands_of_the_Indian_Ocean"], target: 160 },
+  { id: "tail_independent_films", category: "movies", wikiCategories: ["Category:Indian_independent_films", "Category:2010s_Hindi-language_films"], target: 220 },
+  { id: "tail_stationery", category: "brands", wikiCategories: ["Category:Office_supply_companies", "Category:Writing_implement_manufacturers"], target: 100 },
+  { id: "tail_enterprise", category: "brands", wikiCategories: ["Category:Free_software_companies", "Category:Software_companies_of_the_United_States"], target: 100 },
+  { id: "tail_regional_dishes", category: "food", wikiCategories: ["Category:Thai_cuisine", "Category:Gujarati_cuisine", "Category:Noodle_soups"], target: 200 },
+  { id: "tail_physical_effects", category: "anything", wikiCategories: ["Category:Physical_phenomena", "Category:Thermodynamic_phenomena", "Category:Optical_phenomena"], target: 200 },
 ];
 
 function extractQid(uri) {
@@ -242,16 +256,16 @@ async function fetchWithRetry(url, init = {}, { maxRetries = 4, timeoutMs = 2000
 }
 
 export async function searchWikipediaCategoryQids(wikiCategories = [], maxItems = 350) {
-  const qids = [];
-  const seen = new Set();
   const titles = [];
+  const titlesPerCategory = Math.ceil(maxItems * 1.4 / Math.max(1, wikiCategories.length));
 
   for (const cat of wikiCategories) {
-    if (titles.length >= maxItems * 1.4) break;
+    const categoryTitles = [];
     let cmcontinue = "";
-    while (titles.length < maxItems * 1.4) {
+    while (categoryTitles.length < titlesPerCategory) {
       const url =
-        "https://en.wikipedia.org/w/api.php?action=query&list=categorymembers&cmtype=page&cmnamespace=0&cmlimit=50&cmtitle=" +
+        "https://en.wikipedia.org/w/api.php?action=query&list=categorymembers&cmtype=page&cmnamespace=0&cmlimit=" +
+        Math.min(50, titlesPerCategory - categoryTitles.length) + "&cmtitle=" +
         encodeURIComponent(cat) +
         (cmcontinue ? `&cmcontinue=${encodeURIComponent(cmcontinue)}` : "") +
         "&format=json";
@@ -259,14 +273,24 @@ export async function searchWikipediaCategoryQids(wikiCategories = [], maxItems 
       if (!res.ok) break;
       const json = await res.json();
       for (const m of json?.query?.categorymembers || []) {
-        if (m?.title) titles.push(m.title);
+        if (m?.title) categoryTitles.push(m.title);
       }
       cmcontinue = json?.continue?.cmcontinue || "";
-      if (!cmcontinue || titles.length >= maxItems * 1.4) break;
+      if (!cmcontinue) break;
       await sleep(120);
     }
+    titles.push(categoryTitles);
   }
 
+  const interleaved = Array.from({ length: titlesPerCategory }, (_, index) =>
+    titles.map((group) => group[index]).filter(Boolean)
+  ).flat();
+  return resolveWikipediaTitleQids(interleaved, maxItems);
+}
+
+async function resolveWikipediaTitleQids(titles, maxItems = titles.length) {
+  const qids = [];
+  const seen = new Set();
   for (let i = 0; i < titles.length && qids.length < maxItems; i += 50) {
     const chunk = titles.slice(i, i + 50);
     const url =
@@ -524,7 +548,10 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
       } else if (dobYear !== null && dobYear >= 1935) {
         attrs.alive = true;
       }
-      if (dobYear !== null && dobYear < 1920) attrs.historical = true;
+      if (dobYear !== null) {
+        attrs.historical = dobYear < 1950;
+        attrs.lived_in_ancient_times = dobYear < 500;
+      }
     } else {
       types.push("fictional_character");
       attrs.fictional = true;
@@ -636,8 +663,8 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
       if (GENRE_QID_MAP[gq]) attrs[GENRE_QID_MAP[gq]] = true;
     }
     if (pubYear !== null) {
-      attrs.released_after_2010 = pubYear >= 2010;
-      attrs.released_after_2020 = pubYear >= 2020;
+      attrs.released_after_2010 = pubYear > 2010;
+      attrs.released_after_2020 = pubYear > 2020;
       attrs.released_before_1995 = pubYear < 1995;
     }
     if (row?.seriesVal?.value) attrs.franchise_sequel = true;
@@ -742,7 +769,7 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     if (inds.includes("Q540912") || inds.includes("Q1254933")) attrs.food_brand = true;
     if (incYear !== null) {
       if (incYear < 1970) attrs.founded_before_1970 = true;
-      attrs.released_after_2010 = incYear >= 2010;
+      attrs.released_after_2010 = incYear > 2010;
     }
   } else if (category === "food") {
     types.push("food");
@@ -753,9 +780,6 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     attrs.abstract_concept = false;
     if (p31s.includes("Q40050") || p279s.includes("Q40050")) attrs.beverage = true;
     else attrs.beverage = false;
-    if (p31s.includes("Q7802") || p31s.includes("Q477248") || p31s.includes("Q13276")) {
-      attrs.baked_bread_pastry = true;
-    }
     if (p31s.includes("Q13276")) {
       attrs.sweet = true;
       attrs.savory = false;
@@ -796,7 +820,9 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
 
   // Enrich cleanly from English description + optional Wikipedia intro text
   const textAttrs = extractTraitsFromTextDescription(combinedText, category);
+  const subjectAttrs = extractTraitsFromTextDescription(desc, category);
   for (const [k, v] of Object.entries(textAttrs)) {
+    if (k.startsWith("origin_") && (category === "animals" || subjectAttrs[k] !== true)) continue;
     if (attrs[k] === undefined) attrs[k] = v;
   }
   if (category === "animals") {
@@ -845,12 +871,14 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
   if (category === "brands") {
     if (/\b(software|internet|technology|cloud|search engine|social media|smartphone|electronics|semiconductor)\b/i.test(combinedText)) {
       attrs.tech_brand = true;
+    }
+    if (/\b(?:search engine|social media platform|online marketplace|mobile app|website)\b/i.test(desc)) {
       attrs.sells_online_digital = true;
     }
-    if (/\b(fashion|clothing|apparel|sportswear|luxury|footwear|sneaker|garment)\b/i.test(combinedText)) {
+    if (/\b(fashion|clothing|apparel|sportswear|footwear|sneaker|garment)\b/i.test(desc)) {
       attrs.apparel_brand = true;
-      if (/\bluxury|haute couture\b/i.test(combinedText)) attrs.luxury_segment = true;
     }
+    if (/\b(?:luxury brand|luxury goods|haute couture)\b/i.test(desc)) attrs.luxury_segment = true;
     if (/\b(automotive|automobile|car|motor vehicle|motorcycle)\b/i.test(combinedText)) {
       attrs.automotive_brand = true;
     }
@@ -860,7 +888,7 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     if (/\b(video game|gaming|console)\b/i.test(combinedText)) {
       attrs.video_games_brand = true;
     }
-    if (/\b(consumer|retail|worldwide|supermarket|everyday)\b/i.test(combinedText) && attrs.luxury_segment !== true) {
+    if (/\b(?:low[- ]cost|affordable|budget brand)\b/i.test(desc) && attrs.luxury_segment !== true) {
       attrs.everyday_affordable = true;
     }
   }
@@ -872,14 +900,15 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     if (/\b(savory|savoury|spicy|curry|soup|stew|meat|beef|chicken|pork|lamb|fish|cheese|garlic|onion|salt)\b/i.test(combinedText)) {
       attrs.savory = true;
     }
-    if (/\b(baked|oven|bread|flatbread|pastry|crust|dough|pie|cake)\b/i.test(combinedText)) {
+    if (/\b(?:oven[- ]baked|baked (?:bread|pastry|cake|pie)|(?:is|are|then) baked)\b/i.test(combinedText)) {
       attrs.baked_bread_pastry = true;
       attrs.cooked_hot = true;
     }
     if (/\b(meat|beef|pork|chicken|lamb|mutton|seafood|fish|shrimp|bacon|ham|sausage)\b/i.test(combinedText)) {
       attrs.contains_meat = true;
     }
-    if (/\b(milk|cheese|butter|cream|yogurt|mozzarella|cheddar|paneer)\b/i.test(combinedText)) {
+    const dairyText = combinedText.replace(/\b(?:coconut|soy|soya|almond|oat|rice|cashew) (?:milk|cream|butter)\b/gi, "");
+    if (/\b(milk|cheese|butter|cream|yogurt|mozzarella|cheddar|paneer)\b/i.test(dairyText)) {
       attrs.contains_dairy = true;
     }
     if (/\b(fermented|fermentation|pickled|kimchi|yogurt|kombucha|miso|cheese)\b/i.test(combinedText)) {
@@ -903,6 +932,13 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     }
     if (/\b(game|sport|software|programming language|language)\b/i.test(combinedText)) {
       attrs.abstract_concept = true;
+    }
+  }
+
+  const distinctiveTraits = extractDistinctiveTraits(combinedText, category);
+  for (const [attribute, value] of Object.entries(distinctiveTraits)) {
+    if (value !== undefined && (attrs[attribute] === undefined || attribute === "baked_bread_pastry")) {
+      attrs[attribute] = value;
     }
   }
 
@@ -984,9 +1020,11 @@ export async function runResumableWikidataImport({
         continue;
       }
 
-      const rawQids = Array.isArray(slice.wikiCategories)
-        ? await searchWikipediaCategoryQids(slice.wikiCategories, slice.target)
-        : await searchSliceQids(slice.srsearch, slice.target);
+      const rawQids = Array.isArray(slice.wikiTitles)
+        ? await resolveWikipediaTitleQids(slice.wikiTitles)
+        : Array.isArray(slice.wikiCategories)
+          ? await searchWikipediaCategoryQids(slice.wikiCategories, slice.target)
+          : await searchSliceQids(slice.srsearch, slice.target);
       const freshQids = rawQids.filter((q) => !seenQidSet.has(q));
       const sliceEntities = [];
 
@@ -1018,7 +1056,7 @@ export async function runResumableWikidataImport({
           if (
             wikiUrl &&
             (["animals", "objects", "food", "places", "anything"].includes(slice.category) ||
-              desc.length < 30)
+              desc.length < 30 || Array.isArray(slice.wikiTitles) || slice.id.startsWith("tail_"))
           ) {
             needWikiTitles.push(
               decodeURIComponent(wikiUrl.split("/wiki/")[1] || "").replace(/_/g, " ")

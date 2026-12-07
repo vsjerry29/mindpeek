@@ -11,6 +11,8 @@
     "server": "node server/index.js",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --import ./server/tests/offline-env.js --test --test-concurrency=1 \"server/tests/*.test.js\" \"server/engine/test-*.js\" server/knowledge/test.js",
+    "test:uncommon": "node --import ./server/tests/offline-env.js server/evaluation/uncommonReplay.js",
     "preview": "vite preview",
     "start": "node server/index.js"
   },

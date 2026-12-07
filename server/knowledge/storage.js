@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LearningStore } from "./learningStore.js";
 import { normalizeKey } from "./normalizer.js";
+import { refreshImportedTraits } from "./traitEvidence.js";
 import {
   inferCategoryFromEntity,
   runKnowledgeStorageMigrations,
@@ -399,6 +400,7 @@ export class KnowledgeStorage {
   }
 
   writeEntity(entity) {
+    entity = refreshImportedTraits(entity);
     this.deleteAttributes.run(entity.id);
     this.deleteTypes.run(entity.id);
     this.deleteAliases.run(entity.id);

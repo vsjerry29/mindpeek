@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { KnowledgeBase } from "../knowledge/importer.js";
 import { CandidatePool } from "./candidates.js";
 import { selectBestQuestion } from "./questionSelector.js";
@@ -11,6 +12,7 @@ kb.addMany([
     aliases: ["Messi"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: true,
       argentine: true,
       portuguese: false,
@@ -24,6 +26,7 @@ kb.addMany([
     aliases: ["Ronaldo"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: true,
       argentine: false,
       portuguese: true,
@@ -37,6 +40,7 @@ kb.addMany([
     aliases: ["Tom Cruise"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: false,
       argentine: false,
       portuguese: false,
@@ -50,6 +54,7 @@ kb.addMany([
     aliases: ["Bruce Wayne"],
     types: ["fictional_character"],
     attributes: {
+      fictional: true,
       footballer: false,
       argentine: false,
       portuguese: false,
@@ -59,6 +64,7 @@ kb.addMany([
 ]);
 
 const pool = new CandidatePool(kb.getAllEntities());
+assert.equal(pool.size, 4);
 
 const questions = [
   "footballer",
@@ -71,5 +77,6 @@ const ranking = selectBestQuestion(
   pool,
   questions
 );
+assert.ok(ranking[0].informationGain > 0);
 
 console.table(ranking);

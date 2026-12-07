@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CandidatePool } from "../engine/candidates.js";
+import { Guesser } from "../engine/guesser.js";
+import { getQuestionText } from "../engine/questionGraph.js";
+import { evaluateQuestionQualityGate } from "../engine/questionQualityGate.js";
+import { resolveCanonicalQuestion } from "../engine/questionRegistry.js";
+import { evaluateQuestionInformationGain } from "../engine/questionSelector.js";
+import { ExternalKnowledgeRetriever, extractTraitsFromTextDescription } from "../knowledge/externalRetriever.js";
+import { KnowledgeBase } from "../knowledge/importer.js";
+import { installReviewedProfiles } from "../knowledge/reviewedProfiles.js";
+import { refreshImportedTraits } from "../knowledge/traitEvidence.js";
+import { TursoKnowledgeSync } from "../services/tursoKnowledgeSync.js";
+
+test("established domains admit relevant questions and suppress unrelated ones", () => {
+  const check = (attribute, category, knownAttributes, question = getQuestionText(attribute, category)) =>
+    evaluateQuestionQualityGate({ attribute, question, category, knownAttributes });
+  assert.equal(check("sovereign_country", "places", { human_made: "NO" }).valid, true);
+  const habitat = check("cave_dwelling", "animals", { amphibian: "YES" });
+  assert.equal(habitat.valid, true);
+  assert.equal(habitat.canonicalId, "cave_dwelling");
+  assert.equal(check("language_english", "brands", {}).valid, false);
+  const science = { scientific_phenomenon: "YES" };
+  assert.equal(check("involves_vapor", "anything", science).valid, true);
+  for (const attribute of ["filmed_in_india", "sold_in_supermarkets", "video_games_brand"]) {
+    assert.equal(check(attribute, "anything", science).valid, false, attribute);
+  }
+  assert.equal(check("dyn_4_0", "anything", science, "Do grocery stores sell it?").valid, false);
+  assert.equal(resolveCanonicalQuestion("Is it in Southeast Asia?", null, "places").canonicalId,
+    "origin_southeast_asia");
+});
+
+test("lookahead finds an unlocked regional follow-up and ignores unrelated questions", () => {
+  const pool = new CandidatePool([
+    { id: "a", label: "Asian coastal town", attributes: { origin_asia: true, origin_south_india: true, actor: true } },
+    { id: "b", label: "Asian inland town", attributes: { origin_asia: true, origin_south_india: false, actor: false } },
+    { id: "c", label: "European coastal town", attributes: { origin_asia: false, origin_south_india: false, actor: true } },
+    { id: "d", label: "European inland town", attributes: { origin_asia: false, origin_south_india: false, actor: false } },
+  ]);
+  const evaluate = (allAttributes) => evaluateQuestionInformationGain(pool, "origin_asia", {
+    category: "places", lookaheadDepth: 2, allAttributes,
+  });
+  const unrelated = evaluate(["origin_asia", "actor"]);
+  assert.equal(unrelated.lookaheadGain, unrelated.informationGain);
+  const regional = evaluate(["origin_asia", "origin_south_india", "actor"]);
+  assert.ok(regional.lookaheadGain > regional.informationGain);
+});
+
+test("source-grounded traits replace broken assumptions from older imports", () => {
+  const food = refreshImportedTraits({
+    id: "wd_Q1", category: "food",
+    metadata: { summary: "Vegetarian steamed snack made with fermented batter.", wikidataInstanceIds: ["Q746549"] },
+    attributes: { baked_bread_pastry: true, fermented: true },
+  });
+  assert.equal(food.attributes.steamed_food, true);
+  assert.equal(food.attributes.baked_bread_pastry, false);
+  assert.equal(food.attributes.contains_meat, false);
+  const brand = refreshImportedTraits({
+    id: "wd_Q2", category: "brands",
+    metadata: { summary: "American enterprise software company.", wikidataInstanceIds: ["Q4830453"] },
+    attributes: { tech_brand: true, sells_online_digital: true },
+  });
+  assert.equal(brand.attributes.enterprise_software_brand, true);
+  assert.equal(brand.attributes.sells_online_digital, undefined);
+  const animal = extractTraitsFromTextDescription("An aquatic, cave-dwelling salamander.", "animals");
+  assert.equal(animal.cave_dwelling, true);
+  assert.equal(animal.aquatic, true);
+  assert.equal(animal.amphibian, true);
+  assert.equal(animal.released_after_2010, undefined);
+});
+
+test("reviewed profiles replace conflicting facts, preserve existing aliases and index the new evidence", () => {
+  const kb = new KnowledgeBase(":memory:");
+  try {
+    kb.add({
+      id: "wd_Q626974", label: "planimeter", category: "objects", aliases: ["Area meter"], types: ["object"],
+      attributes: { measures_area: true, electronic: true, reading: false, physical_object: true },
+      metadata: { trustLevel: "verified_external" },
+    });
+    installReviewedProfiles(kb);
+    const count = kb.getEntityCount();
+    installReviewedProfiles(kb);
+    assert.equal(kb.getEntityCount(), count);
+    const instrument = kb.searchAlias("Area meter", 1, { category: "objects" })[0];
+    assert.equal(instrument.attributes.electronic, false);
+    assert.equal(instrument.metadata.sources.filter((item) => item.name === "reviewed_reference").length, 1);
+    assert.ok(kb.getByAttribute("traces_outline", true).some(({ id }) => id === instrument.id));
+  } finally {
+    kb.close();
+  }
+});
+
+test("descriptive Wikipedia lookup uses one batched request and caches evidence-filtered results", async () => {
+  const urls = [];
+  const retriever = new ExternalKnowledgeRetriever({ fetchFn: async (url) => {
+    urls.push(new URL(url));
+    return { ok: true, json: async () => ({ query: { pages: [
+      { index: 1, title: "Polar planimeter", description: "Mechanical instrument",
+        extract: "A mechanical instrument used to determine the area of a shape." },
+      { index: 2, title: "Instrument", pageprops: { disambiguation: "" }, extract: "Multiple meanings" },
+    ] } }) };
+  } });
+  const query = "mechanical instrument measures area";
+  const input = { queries: [query], descriptiveQueries: [query], category: "objects" };
+  const [candidate] = await retriever.searchAndRetrieve(input);
+  assert.equal(candidate.label, "Polar planimeter");
+  assert.deepEqual(candidate.aliases, []);
+  assert.equal(candidate.attributes.measures_area, true);
+  assert.equal(urls[0].searchParams.get("generator"), "search");
+  assert.deepEqual(await retriever.searchAndRetrieve({
+    ...input, knownAttributes: { measures_area: "NO", mechanical_tool: "NO" },
+  }), []);
+  assert.equal(urls.length, 1);
+});
+
+test("the combined remote candidate queries stay within the full turn budget", async () => {
+  const batches = [];
+  const sync = new TursoKnowledgeSync({
+    knowledgeBase: {},
+    tursoClient: {
+      enabled: true,
+      async executeBatch(statements) {
+        batches.push(statements);
+        return statements.map(() => ({ rows: [] }));
+      },
+    },
+  });
+  sync.remoteReady = true;
+  await sync.fetchCandidatesForTurn({ category: "anything" });
+  await sync.fetchCandidatesForTurn({ category: "anything", positiveAttrs: ["aquatic"], excludeIds: ["rejected"] });
+  await sync.fetchCandidatesForTurn({ category: "anything", limit: 19 });
+  assert.deepEqual(batches.map((batch) => batch.reduce((total, statement) => total + statement.args.at(-1), 0)),
+    [220, 220, 19]);
+  assert.ok(batches[1].every(({ sql, args }) => sql.includes("NOT IN") && args.includes("rejected")));
+});
+
+test("candidate hydration retains a newer sourced knowledge profile", async () => {
+  const stale = {
+    id: "wd_Q626974", label: "Planimeter", category: "objects",
+    attributes: { physical_object: true, measuring_tool: true, portable: true, electronic: false },
+    metadata: { trustLevel: "verified_external", retrievedAt: "2025-01-01T00:00:00Z" },
+  };
+  const refreshed = {
+    ...stale,
+    attributes: { ...stale.attributes, measures_area: true },
+    metadata: { ...stale.metadata, retrievedAt: "2026-01-01T00:00:00Z" },
+  };
+  let saved;
+  const sync = new TursoKnowledgeSync({
+    knowledgeBase: { get: () => refreshed, storage: { saveMany: (rows) => { saved = rows; } } },
+    tursoClient: {
+      enabled: true,
+      executeBatch: async () => [{ rows: [{ entity_json: JSON.stringify(stale) }] }],
+    },
+  });
+  sync.remoteReady = true;
+  const rows = await sync.fetchCandidatesForTurn({ category: "objects" });
+  assert.deepEqual(rows, [refreshed]);
+  assert.deepEqual(saved, [refreshed]);
+});
+
+test("several independent verified clues can beat a long tail of sparse profiles", () => {
+  const attributes = { scientific_phenomenon: true, heat_effect: true, involves_liquid: true, involves_vapor: true };
+  const entity = (id, facts, trustLevel = "verified_external") => ({
+    id, label: id, category: "anything", attributes: facts, metadata: { trustLevel },
+  });
+  const evaluate = (addEquallySupportedRival) => {
+    const candidates = [entity("Effect with matching clues", attributes)];
+    for (let index = 0; index < 90; index++) {
+      candidates.push(entity(`Sparse effect ${index}`, { scientific_phenomenon: true }));
+    }
+    if (addEquallySupportedRival) candidates.push(entity("Also matches every clue", attributes));
+    const pool = new CandidatePool(candidates);
+    for (const attribute of Object.keys(attributes)) pool.applyEvidence(attribute, "YES");
+    return new Guesser().evaluate({ candidatePool: pool, questionsAsked: 4, questionsRemaining: 0, maxQuestions: 80 });
+  };
+  assert.equal(evaluate(false).reason, "verified_distinctive_evidence");
+  assert.equal(evaluate(true).shouldGuess, false);
+});

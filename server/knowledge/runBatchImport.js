@@ -16,6 +16,9 @@ for (const a of args) {
 }
 
 const databasePath = path.resolve(argMap.get("--db") || "server/data/knowledge.db");
+const checkpointPath = path.resolve(argMap.get("--checkpoint") || (
+  argMap.has("--db") ? `${databasePath}.import-checkpoint.json` : "server/data/import-checkpoint.json"
+));
 const targetTotal = Number(argMap.get("--target") || 10500);
 const sliceCap = argMap.get("--slice-cap") ? Number(argMap.get("--slice-cap")) : null;
 const pushTurso = argMap.get("--push-turso") === "true" || argMap.get("--push-turso") === undefined;
@@ -85,6 +88,7 @@ console.log(`Starting resumable Wikidata batch import (target=${targetTotal}, tu
 
 const result = await runResumableWikidataImport({
   databasePath,
+  checkpointPath,
   slices,
   targetTotal,
   resume,

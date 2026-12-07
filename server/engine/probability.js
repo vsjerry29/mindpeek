@@ -300,7 +300,7 @@ export function scoreEntityEvidence(
 
   // Mutual geographic exclusion when entity has explicit single country/continent without multi_origin
   const isMultiOriginEntity = getTruthValue(entity, "multi_origin") === true;
-  if (!isMultiOriginEntity) {
+  if (!isMultiOriginEntity && entity?.category !== "animals") {
     const continentKeys = [
       "origin_north_america",
       "origin_south_america",

@@ -103,7 +103,7 @@ export class Game {
   answer(
     attribute,
     answer,
-    { reliability = null, questionText = null, questionId = null, canonicalIntent = null } = {}
+    { reliability = null, questionText = null, questionId = null, canonicalIntent = null, deferCandidateUpdate = false } = {}
   ) {
     this._saveUndoSnapshot();
 
@@ -129,10 +129,15 @@ export class Game {
     this.expandedKnown = propagateImplications(this.knownAttributes);
     this.turnsSinceLastGuess += 1;
 
+    if (deferCandidateUpdate) return;
+
     this.candidates.setImpliedKnown?.(this.expandedKnown, { recompute: false });
     this.candidates.applyEvidence(canonicalAttr, normalizedAnswer, learnedRel, { cluster });
 
-    // Retrieve matching entities dynamically and replay complete evidence onto any new candidates
+    this.refreshCandidates();
+  }
+
+  refreshCandidates() {
     const retrieved = this.retriever.retrieve({
       category: this.category,
       knownAttributes: this.expandedKnown,
@@ -144,7 +149,15 @@ export class Game {
     }
   }
 
-  rejectGuess(entityOrLabel) {
+  finishEvidenceReplay() {
+    this.candidates.answersHistory = this.answers.map(({ attribute, answer, reliability, cluster }) =>
+      ({ attribute, answer, reliability, cluster })
+    );
+    this.candidates.setImpliedKnown(this.expandedKnown);
+    this.refreshCandidates();
+  }
+
+  rejectGuess(entityOrLabel, { deferCandidateUpdate = false } = {}) {
     this._saveUndoSnapshot();
 
     const label =
@@ -183,14 +196,7 @@ export class Game {
       this.candidates.excludeEntity(label);
     }
 
-    const expanded = this.retriever.retrieve({
-      category: this.category,
-      knownAttributes: this.expandedKnown,
-      excludeIds: [...this.candidates.excludedIds],
-    });
-    if (expanded.length > 0) {
-      this.addExternalCandidates(expanded);
-    }
+    if (!deferCandidateUpdate) this.refreshCandidates();
 
     return {
       rejectedLabel: label,
@@ -275,6 +281,9 @@ export class Game {
     const informationRanking = selectBestQuestion(this.candidates, available, {
       lookaheadDepth: this.lookaheadDepth,
       knownAttributes: this.expandedKnown,
+      followupAttributes: this.attributes.filter((attribute) =>
+        !Object.hasOwn(this.knownAttributes, attribute)),
+      category: this.category,
     });
 
     const informationGainMap = {};
@@ -373,8 +382,7 @@ export class Game {
     };
   }
 
-  getGuessDecision() {
-    const ranking = this.getQuestionRanking();
+  getGuessDecision(ranking = this.getQuestionRanking()) {
     const bestQuestion = ranking[0] || null;
     const questionsRemaining = Math.min(
       ranking.length,

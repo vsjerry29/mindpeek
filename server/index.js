@@ -8,6 +8,7 @@ import dotenv from "dotenv";
 import { buildQuestionHistoryEntry, resolveCanonicalQuestion } from "./engine/questionRegistry.js";
 import { ExternalKnowledgeRetriever } from "./knowledge/externalRetriever.js";
 import { KnowledgeBase } from "./knowledge/importer.js";
+import { installReviewedProfiles } from "./knowledge/reviewedProfiles.js";
 import {
   exportDiscoveryCache,
   exportProviderCooldowns,
@@ -66,6 +67,7 @@ export function createMindPeekApp({
   enableDiagnostics = false,
   aiGenerateFn = null,
   proposeFn = proposeCandidatesAndQuestions,
+  enableWikimediaDiscovery,
   externalRetriever = new ExternalKnowledgeRetriever(),
   imageLookupFn = lookupEntityImage,
   callGeminiFn,
@@ -100,6 +102,7 @@ export function createMindPeekApp({
   const resolvedKbPath =
     knowledgeDatabasePath ?? (databasePath === ":memory:" ? ":memory:" : undefined);
   const knowledgeBase = new KnowledgeBase(resolvedKbPath);
+  if (resolvedKbPath !== ":memory:") installReviewedProfiles(knowledgeBase);
   const knowledgeSync = store.turso?.enabled
     ? new TursoKnowledgeSync({
         tursoClient: store.turso,
@@ -115,6 +118,7 @@ export function createMindPeekApp({
     knowledgeSync,
     externalRetriever,
     proposeFn,
+    enableWikimediaDiscovery,
     callGeminiFn,
     callGroqFn,
   });

@@ -38,6 +38,7 @@ export class CandidatePool {
     } = {}
   ) {
     this.candidates = new Map();
+    this.rankedCandidates = null;
     this.canonicalKeyToId = new Map();
     this.includeUnknownHypothesis = Boolean(includeUnknownHypothesis);
     this.baseUnknownLogWeight = Math.log(Math.max(unknownPriorWeight, 0.05));
@@ -152,6 +153,7 @@ export class CandidatePool {
 
   add(entity, explicitWeight = null, { deferNormalize = false } = {}) {
     if (!entity || this.isExcluded(entity)) return null;
+    this.rankedCandidates = null;
 
     // Global canonical deduplication across seed, Wikidata, Wikipedia, and LLM entries
     let existingId = this.candidates.has(entity.id) ? entity.id : null;
@@ -222,14 +224,15 @@ export class CandidatePool {
   }
 
   getRanked(limit = 10) {
-    return this.getAll()
-      .sort((a, b) => {
+    if (!this.rankedCandidates) {
+      this.rankedCandidates = this.getAll().sort((a, b) => {
         if (b.rawLogWeight !== a.rawLogWeight) {
           return b.rawLogWeight - a.rawLogWeight;
         }
         return String(a.entity.id).localeCompare(String(b.entity.id));
-      })
-      .slice(0, limit);
+      });
+    }
+    return this.rankedCandidates.slice(0, limit);
   }
 
   applyEvidence(
@@ -298,6 +301,7 @@ export class CandidatePool {
   }
 
   normalize() {
+    this.rankedCandidates = null;
     const candidates = this.getAll();
     if (candidates.length === 0) {
       this.unknownLogWeight = this.baseUnknownLogWeight;

@@ -9,6 +9,7 @@ import {
   validateEntityForCategory,
 } from "./entityValidator.js";
 import { mergeEntityRecords } from "./externalRetriever.js";
+import { refreshImportedTraits } from "./traitEvidence.js";
 
 export const LEGACY_KB_MIGRATION_ID = "v3_legacy_validation_dedup_quarantine_v1";
 
@@ -89,7 +90,7 @@ export function safeDeserializeEntityRow(row) {
     entity.metadata.trustLevel = row.trust_level;
   }
 
-  return { valid: true, entity };
+  return { valid: true, entity: refreshImportedTraits(entity) };
 }
 
 /**

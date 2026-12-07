@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { KnowledgeBase } from "../knowledge/importer.js";
 import { CandidatePool } from "./candidates.js";
 
@@ -10,6 +11,7 @@ kb.addMany([
     aliases: ["Messi"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: true,
       argentine: true,
       actor: false,
@@ -22,6 +24,7 @@ kb.addMany([
     aliases: ["Ronaldo"],
     types: ["human"],
     attributes: {
+      human: true,
       footballer: true,
       portuguese: true,
       actor: false,
@@ -45,6 +48,7 @@ kb.addMany([
 const pool = new CandidatePool(
   kb.getByType("human")
 );
+assert.equal(pool.size, 2);
 
 console.log("\nINITIAL CANDIDATES:");
 console.table(pool.getRanked());
@@ -57,6 +61,7 @@ pool.applyEvidence(
   "argentine",
   "Yes"
 );
+assert.equal(pool.getTopCandidate().entity.id, "Q1");
 
 console.log("\nAFTER 'ARGENTINE = YES':");
 console.table(pool.getRanked());
