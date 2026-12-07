@@ -563,6 +563,7 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
       if (p31s.includes("Q15773347")) attrs.movie = true;
       if (p31s.includes("Q1114461")) attrs.comic_character = true;
       if (p31s.includes("Q80447738")) {
+        attrs.anime_character = true;
         attrs.animated = true;
         attrs.comic_character = true;
         attrs.live_action = false;

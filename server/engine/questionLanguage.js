@@ -299,8 +299,8 @@ function titleCaseSimple(text) {
  * Extracts all canonical trait intents referenced by a free-form question so compound
  * phrasings like "Is he a British actor?" catch redundancy or contradiction with origin_uk/actor.
  */
-export function extractQuestionTraitDependencies(questionText = "") {
-  return extractCanonicalDependencies(questionText);
+export function extractQuestionTraitDependencies(questionText = "", category = "anything") {
+  return extractCanonicalDependencies(questionText, category);
 }
 
 /**

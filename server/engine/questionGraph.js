@@ -980,6 +980,17 @@ const ATTRIBUTE_RULES = {
     },
     excludes: ["live_action"],
   },
+  anime_character: {
+    question: "Is your character from an anime?",
+    topic: "medium",
+    cluster: "visual_style",
+    tier: "sub_category",
+    categories: ["characters"],
+    priority: 0.97,
+    answerability: 0.98,
+    requires: { animated: ["YES", "PROBABLY_YES", undefined], human: ["NO", "PROBABLY_NO", undefined] },
+    implies: ["animated", "fictional"],
+  },
   released_after_2010: {
     question: "Did it come out after 2010?",
     questionByCategory: { brands: "Was the brand founded after 2010?" },
@@ -2395,6 +2406,10 @@ export function getFocusedAttributes(category, known) {
     case "anything":
       return known.scientific_phenomenon === "YES" ? Object.keys(DISTINCTIVE_TRAITS.anything) : [];
     case "characters":
+      if (known.anime_character === "YES") return [
+        "human_species", "supernatural_powers", "villain_antagonist", "hero_protagonist", "tv_series",
+      ];
+      if (known.animated === "YES" && !known.anime_character) return ["anime_character"];
       return known.historical === "YES" || known.scientist === "YES"
         ? ["mathematician", "philosopher", "lived_in_ancient_times"] : [];
     case "animals":
@@ -2509,6 +2524,18 @@ function meetsExpandedRequirements(attribute, expanded, category) {
   if (category !== "anything" && categoryDefinition &&
       !categoryDefinition.categories.includes(category) && !getGeographyLevel(attribute)) {
     return false;
+  }
+  const anime = expanded.anime_character === "YES";
+  const animatedCharacter = anime || (expanded.animated === "YES" && expanded.human !== "YES");
+  if (category === "characters" || (category === "anything" && anime)) {
+    if (animatedCharacter && (
+      getGeographyLevel(attribute) || attribute.startsWith("origin_") ||
+      attribute.startsWith("birthplace_") || attribute.startsWith("residence_") || attribute === "multi_origin"
+    )) return false;
+    if (animatedCharacter && (attribute === "marvel" || attribute === "dc") &&
+        !(expanded.anime_character === "NO" && expanded.superhero === "YES")) {
+      return false;
+    }
   }
   if (expanded.scientific_phenomenon === "YES" || expanded.psychological_effect === "YES") {
     const conceptAttribute = ["scientific_phenomenon", "psychological_effect",

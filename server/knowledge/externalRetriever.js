@@ -199,6 +199,10 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
   if (isExplicitlyFictional) {
     attrs.fictional = true;
     attrs.human = false;
+    if (categoryHint === "characters" &&
+        /\b(?:anime character|manga and anime|character (?:from|in) (?:an? )?anime)\b/.test(lower)) {
+      attrs.anime_character = true;
+    }
     if (!/\b(alien|robot|android|monster|sponge|animal|mouse|duck|dragon|Pokemon|creature)\b/i.test(lower)) {
       attrs.human_species = true;
     }

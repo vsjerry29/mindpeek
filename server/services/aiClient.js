@@ -1901,7 +1901,7 @@ export function sanitizeDiscoveryPayload(
       }
     }
 
-    const deps = extractQuestionTraitDependencies(question);
+    const deps = extractQuestionTraitDependencies(question, category);
     const rawHint = sanitizeText(qItem?.attributeHint || qItem?.attr || "", 50)
       .toLowerCase()
       .replace(/[^a-z0-9_]/g, "_");

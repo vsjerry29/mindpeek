@@ -18,7 +18,7 @@ const DISCOVERY_TERMS = {
     criminal_role: "assassin", villain_antagonist: "villain", scientist: "scientist", historical: "historical",
     actress: "actress", footballer: "footballer", actor: "actor", director: "film director",
     musician: "musician", writer: "writer", politician: "politician", fictional: "fictional character",
-    live_action: "live-action", tv_series: "television series", animated: "animated",
+    anime_character: "anime character", live_action: "live-action", tv_series: "television series", animated: "animated",
   },
   animals: {
     cave_dwelling: "cave", spiral_horns: "spiral horns", mountain_animal: "mountain",

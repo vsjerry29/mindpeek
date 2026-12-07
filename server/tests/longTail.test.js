@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CandidatePool } from "../engine/candidates.js";
 import { Guesser } from "../engine/guesser.js";
@@ -6,6 +7,7 @@ import { getQuestionText } from "../engine/questionGraph.js";
 import { evaluateQuestionQualityGate } from "../engine/questionQualityGate.js";
 import { resolveCanonicalQuestion } from "../engine/questionRegistry.js";
 import { evaluateQuestionInformationGain } from "../engine/questionSelector.js";
+import { createMindPeekApp } from "../index.js";
 import { ExternalKnowledgeRetriever, extractTraitsFromTextDescription } from "../knowledge/externalRetriever.js";
 import { KnowledgeBase } from "../knowledge/importer.js";
 import { installReviewedProfiles } from "../knowledge/reviewedProfiles.js";
@@ -44,6 +46,79 @@ test("lookahead finds an unlocked regional follow-up and ignores unrelated quest
   assert.equal(unrelated.lookaheadGain, unrelated.informationGain);
   const regional = evaluate(["origin_asia", "origin_south_india", "actor"]);
   assert.ok(regional.lookaheadGain > regional.informationGain);
+});
+
+test("anime is distinct from general animation, and unrelated country and franchise questions are gated", () => {
+  const question = "Is your character from an anime?";
+  const resolved = resolveCanonicalQuestion(question, "animated", "characters");
+  assert.equal(resolved.canonicalId, "anime_character");
+  assert.equal(resolved.attributeKey, "anime_character");
+  const combined = resolveCanonicalQuestion("Is your character from a cartoon or anime?", "animated", "characters");
+  assert.equal(combined.canonicalId, "animated");
+  const answers = [{ question, attribute: "animated", answer: "Yes" }];
+  const check = (attribute, text, history = answers) =>
+    evaluateQuestionQualityGate({ attribute, question: text, category: "characters", answers: history });
+  assert.equal(check("dyn_8_0", "Is your character from Marvel?").valid, false);
+  assert.equal(check("dyn_8_1", "Is your character from India?").valid, false);
+  assert.equal(check("dc", "Is your character from DC Comics?").valid, false);
+  assert.equal(check("marvel", "Is your character from Marvel?", [
+    ...answers,
+    { question: "Is your character a superhero?", attribute: "superhero", answer: "Yes" },
+    { question: "Is your character from comics or manga?", attribute: "comic_character", answer: "Yes" },
+  ]).valid, false);
+  assert.equal(check("supernatural_powers", "Does your character have superpowers?").valid, true);
+  assert.equal(check("anime_character", question, [{
+    question: "Is your character from a cartoon or anime?", attribute: "animated", answer: "Yes",
+  }]).valid, true);
+  assert.equal(check("marvel", "Is your character from Marvel?", [
+    { question: "Is your character fictional?", attribute: "fictional", answer: "Yes" },
+    { question: "Is your character a superhero?", attribute: "superhero", answer: "Yes" },
+  ]).valid, true);
+});
+
+test("answering Yes to anime in a resumed round keeps the next eight API questions on branch", async () => {
+  const { app, store, knowledgeBase } = createMindPeekApp({
+    databasePath: ":memory:", disableRemoteSync: true, proposeFn: null,
+    imageLookupFn: async () => ({}),
+  });
+  const { sessionId, sessionToken, session } = store.createSession({ category: "characters" });
+  session.answers = [{ question: "Is your character a real person?", attribute: "human", answer: "No" }];
+  session.currentQuestion = "Is your character from anime?";
+  session.currentAttribute = "animated";
+  session.activeQuestionId = "animated";
+  session.activeTurnId = randomUUID();
+  store.saveSession(session);
+
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+  });
+  const post = async (endpoint, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/game/${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, sessionToken, ...body }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    let turn = await post("resume", {});
+    assert.equal(turn.question, session.currentQuestion);
+    for (let i = 0; i < 8; i++) {
+      turn = await post("answer", {
+        answer: i === 0 ? "Yes" : "Don't Know", revision: turn.revision,
+        questionId: turn.questionId, turnId: turn.turnId, requestId: randomUUID(),
+      });
+      assert.equal(turn.type, "question");
+      assert.doesNotMatch(turn.question, /\b(?:marvel|dc comics|india|japan)\b/i);
+      assert.doesNotMatch(turn.attribute, /^(?:origin_|birthplace_|residence_)/);
+    }
+    assert.equal(store.getAuthorizedSession(sessionId, sessionToken).answers[1].attribute, "anime_character");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    knowledgeBase.close();
+  }
 });
 
 test("source-grounded traits replace broken assumptions from older imports", () => {

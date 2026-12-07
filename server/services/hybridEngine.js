@@ -183,10 +183,10 @@ export class HybridEngine {
           ? resolved.canonicalId
           : null;
       const attr =
-        canonicalizeAttributeKey(item.attribute) ||
-        canonicalFromText ||
-        inferAttributeKeyFromText(item.question, category) ||
-        `q_${i}`;
+        resolved.canonicalId === "anime_character"
+          ? resolved.attributeKey
+          : canonicalizeAttributeKey(item.attribute) || canonicalFromText ||
+            inferAttributeKeyFromText(item.question, category) || `q_${i}`;
       game.answer(attr, item.answer, {
         questionText: item.question,
         questionId: item.questionId || null,
@@ -537,7 +537,9 @@ export class HybridEngine {
       const resolvedHint = lq.attributeHint
         ? canonicalizeAttributeKey(lq.attributeHint) || normalizeAttributeKey(lq.attributeHint)
         : null;
-      const attrHint = resolvedHint || `dyn_${answers.length}_${i}`;
+      const candidateHint = resolvedHint || `dyn_${answers.length}_${i}`;
+      const resolvedQuestion = resolveCanonicalQuestion(lq.question, candidateHint, game.category);
+      const attrHint = resolvedQuestion.canonicalId === "anime_character" ? resolvedQuestion.attributeKey : candidateHint;
       if (expandedKnown[attrHint] || isRedundant(attrHint, expandedKnown)) {
         continue;
       }
@@ -781,11 +783,7 @@ export class HybridEngine {
       const rawKnown = {};
       for (const ans of session.answers || []) {
         const resolved = resolveCanonicalQuestion(ans.question, ans.attribute, category);
-        const key =
-          canonicalizeAttributeKey(ans.attribute) ||
-          (resolved?.canonicalId && !resolved.canonicalId.startsWith("dyn_")
-            ? resolved.canonicalId
-            : null);
+        const key = resolved.attributeKey;
         if (!key) continue;
         if (ans.answer === "YES" || ans.answer === "PROBABLY_YES" || ans.answer === "NO" || ans.answer === "PROBABLY_NO") {
           rawKnown[key] = ans.answer;

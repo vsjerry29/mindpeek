@@ -242,6 +242,8 @@ const NON_GEO_PREDICATE_RULES = [
   ["scientist", /\bscientist\b|\bknown for science\b|\bphysics, chemistry\b/i, "occupation"],
   ["writer", /\bwriter\b|\bauthor\b|\bnovelist\b/i, "occupation"],
   ["superhero", /\bsuperhero\b/i, "role"],
+  ["marvel", /\bmarvel\b/i, "franchise"],
+  ["dc", /\b(?:from dc|dc comics|dc universe)\b/i, "franchise"],
   ["villain_antagonist", /\bvillain\b|\bbad guy\b|\bantagonist\b/i, "role"],
   ["hero_protagonist", /\bhero\b(?!.*superhero)/i, "role"],
   ["criminal_role", /\bcommits? crimes\b|\bcriminal\b|\bhitman\b|\bassassin\b|\bgangster\b|\bbreaks? laws\b/i, "role"],
@@ -513,10 +515,14 @@ export function normalizePredicateSignature(questionText = "") {
   return uniqueSorted.join("_") || "unknown_predicate";
 }
 
-export function extractCanonicalDependencies(questionText = "") {
+export function extractCanonicalDependencies(questionText = "", category = "anything") {
   const clean = sanitizeText(questionText, 220);
   if (!clean) return [];
   const deps = [];
+  const animeOnly = (category === "characters" || category === "anything") &&
+    /\b(?:(?:from|in)\s+(?:an?\s+)?anime|an? anime character)\b/i.test(clean) &&
+    !/\b(?:cartoons?|animated|animation|or)\b/i.test(clean);
+  if (animeOnly) deps.push("anime_character");
 
   const relInfo = detectSpatialRelationship(clean, null);
 
@@ -551,6 +557,7 @@ export function extractCanonicalDependencies(questionText = "") {
   }
 
   for (const [canonKey, pattern] of NON_GEO_PREDICATE_RULES) {
+    if (animeOnly && canonKey === "animated") continue;
     if (pattern.test(clean)) {
       deps.push(canonKey);
     }
@@ -570,7 +577,7 @@ export function resolveCanonicalQuestion(
 ) {
   const cleanText = sanitizeText(questionText, 220);
   const normalizedHint = canonicalizeAttributeKey(attributeHint);
-  const deps = extractCanonicalDependencies(cleanText);
+  const deps = extractCanonicalDependencies(cleanText, category);
   const relMeta = detectSpatialRelationship(cleanText, normalizedHint);
 
   let canonicalId = null;
@@ -626,7 +633,9 @@ export function resolveCanonicalQuestion(
     relationship,
     dependencies: deps,
     geoInfo,
-    attributeKey: normalizedHint && !/^dyn_\d+/.test(normalizedHint) ? normalizedHint : finalId,
+    attributeKey: finalId === "anime_character"
+      ? finalId
+      : normalizedHint && !/^dyn_\d+/.test(normalizedHint) ? normalizedHint : finalId,
   };
 }
 

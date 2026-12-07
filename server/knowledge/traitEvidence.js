@@ -132,6 +132,11 @@ export function refreshImportedTraits(entity) {
   if (!entity.id?.startsWith("wd_") || !Array.isArray(entity.metadata?.wikidataInstanceIds)) return entity;
   const description = entity.metadata.summary || "";
   const traits = extractDistinctiveTraits(description, entity.category);
+  if (entity.category === "characters" && entity.attributes.animated === true &&
+      (entity.metadata.wikidataInstanceIds.includes("Q80447738") ||
+        /\b(?:anime character|manga and anime|character (?:from|in) (?:an? )?anime)\b/i.test(description))) {
+    traits.anime_character = true;
+  }
   const attributes = { ...traits, ...entity.attributes };
   if (entity.category === "places" && traits.origin_southeast_asia &&
       !/\boceania\b/i.test(description)) {

@@ -580,7 +580,9 @@ export function createMindPeekApp({
         working.currentAttribute,
         working.category
       );
-      const attrKey = working.currentAttribute || canon.attributeKey;
+      const attrKey = canon.canonicalId === "anime_character"
+        ? canon.attributeKey
+        : working.currentAttribute || canon.attributeKey;
 
       working.answers = [
         ...working.answers,

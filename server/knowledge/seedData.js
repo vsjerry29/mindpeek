@@ -319,7 +319,7 @@ export const SEED_ENTITIES = [
       human: false, human_species: true, fictional: true, male: true,
       origin_asia: true, origin_east_asia: true, origin_japan: true, language_japanese: true,
       superhero: false, marvel: false, dc: false, comic_character: true,
-      animated: true, live_action: false, tv_series: true,
+      animated: true, anime_character: true, live_action: false, tv_series: true,
       supernatural_powers: true, hero_protagonist: true, villain_antagonist: false,
     },
     metadata: { popularity: 85, trustLevel: "trusted", summary: "Japanese manga and anime ninja protagonist.", wikipediaTitle: "Naruto Uzumaki" },

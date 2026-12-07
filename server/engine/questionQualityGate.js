@@ -36,15 +36,17 @@ export function evaluateQuestionQualityGate({
 
   const observed = {};
   for (const entry of answers) {
-    const key = canonicalizeAttributeKey(entry.attribute) ||
-      resolveCanonicalQuestion(entry.question, entry.questionId, category).attributeKey;
+    const resolved = resolveCanonicalQuestion(entry.question, entry.attribute || entry.questionId, category);
+    const key = resolved.canonicalId === "anime_character"
+      ? resolved.attributeKey
+      : canonicalizeAttributeKey(entry.attribute) || resolved.attributeKey;
     if (key) observed[key] = entry.answer;
   }
-  const expanded = propagateImplications({ ...observed, ...knownAttributes });
+  const expanded = propagateImplications({ ...knownAttributes, ...observed });
   const cleanText = simple.simplified;
   const canonicalAttr = canonicalizeAttributeKey(attribute) || attribute;
   const canonRecord = resolveCanonicalQuestion(cleanText, canonicalAttr, category);
-  const dependencies = extractQuestionTraitDependencies(cleanText);
+  const dependencies = extractQuestionTraitDependencies(cleanText, category);
   const domainTraits = [canonicalAttr, canonRecord.canonicalId, ...dependencies].filter(Boolean);
   if (domainTraits.some((trait) =>
     !trait.startsWith("dyn_") && !trait.startsWith("concept_") &&
