@@ -76,6 +76,10 @@ function clamp(value, min, max) {
  * dependent evidence relative to independent dimensions.
  */
 export function resolveCorrelationGroup(attribute, explicitCluster = null) {
+  if (attribute?.startsWith("credit_director_")) return "wikidata_p57";
+  if (attribute?.startsWith("credit_work_")) return "wikidata_p1441";
+  const relation = /^wd_(p\d+)_q[1-9]\d*$/.exec(attribute || "");
+  if (relation) return `wikidata_${relation[1]}`;
   if (explicitCluster) {
     if (explicitCluster.startsWith("origin_")) return "geography_origin";
     if (explicitCluster === "career_sports") return "career_sports";

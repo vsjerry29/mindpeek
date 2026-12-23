@@ -1,3 +1,4 @@
+import { scoreEntityEvidence } from "../engine/probability.js";
 import {
   isAcceptableSearchMatch,
   isCompatibleWithEvidence,
@@ -6,6 +7,8 @@ import {
 import { normalizeKey } from "./normalizer.js";
 import { TRUST_LEVELS } from "./schema.js";
 import { extractDistinctiveTraits } from "./traitEvidence.js";
+import { selectEvidencePassages } from "../engine/openWorldEvidence.js";
+import { COUNTRY_QID_TO_ATTR, OCCUPATION_QID_MAP, GENRE_QID_MAP, directGraphFilters, readGraphQuestionKey, relationAttributes, wikidataRelations } from "./graphFacts.js";
 
 const COUNTRY_QID_MAP = {
   Q668: { origin_india: true, origin_asia: true },
@@ -78,6 +81,7 @@ function getClaimEntityIds(claims, prop) {
   const list = claims?.[prop] || [];
   const ids = [];
   for (const item of list) {
+    if (item.rank === "deprecated") continue;
     const id = item?.mainsnak?.datavalue?.value?.id;
     if (id) ids.push(id);
   }
@@ -85,9 +89,9 @@ function getClaimEntityIds(claims, prop) {
 }
 
 function getClaimYear(claims, prop) {
-  const time = claims?.[prop]?.[0]?.mainsnak?.datavalue?.value?.time;
+  const time = claims?.[prop]?.find?.(claim => claim.rank !== "deprecated")?.mainsnak?.datavalue?.value?.time;
   if (typeof time !== "string") return null;
-  const match = time.match(/^[+-]?(\d{4})/);
+  const match = time.match(/^([+-]?\d{1,6})-/);
   return match ? Number(match[1]) : null;
 }
 
@@ -296,7 +300,6 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
   }
   if (/\b(dessert|cake|pastry|sweet)\b/.test(lower) && categoryHint === "food") {
     attrs.sweet = true;
-    attrs.savory = false;
   }
   if (/\b(carpentry|masonry|construction|surveying)\b/.test(lower)) {
     attrs.construction_tool = true;
@@ -374,6 +377,21 @@ export function extractTraitsFromTextDescription(text = "", categoryHint = "anyt
   return { ...attrs, ...extractDistinctiveTraits(lower, categoryHint) };
 }
 
+// Bound each lookup to English and the detected script. Keep the original
+// label as an alias even when the English display name is unrelated.
+function searchLanguage(query) {
+  const scripts = [
+    [/\p{Script=Tamil}/u, "ta"], [/\p{Script=Telugu}/u, "te"],
+    [/\p{Script=Kannada}/u, "kn"], [/\p{Script=Malayalam}/u, "ml"],
+    [/\p{Script=Devanagari}/u, "hi"], [/\p{Script=Bengali}/u, "bn"],
+    [/\p{Script=Arabic}/u, "ar"], [/\p{Script=Cyrillic}/u, "ru"],
+    [/\p{Script=Hangul}/u, "ko"], [/\p{Script=Hiragana}|\p{Script=Katakana}/u, "ja"],
+    [/\p{Script=Han}/u, "zh"], [/\p{Script=Thai}/u, "th"],
+    [/\p{Script=Greek}/u, "el"], [/\p{Script=Hebrew}/u, "he"],
+  ];
+  return scripts.find(([pattern]) => pattern.test(query))?.[1] || "en";
+}
+
 export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") {
   if (!rawEntity?.id) return null;
   const label =
@@ -414,6 +432,7 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
   }
 
   for (const cId of countryIds) {
+    if (COUNTRY_QID_TO_ATTR[cId]) attrs[COUNTRY_QID_TO_ATTR[cId]] = true;
     if (COUNTRY_QID_MAP[cId]) {
       Object.assign(attrs, COUNTRY_QID_MAP[cId]);
     }
@@ -437,38 +456,8 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
   if (genderIds.includes("Q6581072")) attrs.male = false;
 
   // Genres & Occupations (supports multi-profession & multi-genre entities cleanly)
-  if (genreIds.includes("Q959790")) attrs.genre_crime_gangster = true;
-  if (genreIds.includes("Q130232")) attrs.genre_drama = true;
-  if (genreIds.includes("Q471839") || genreIds.includes("Q157394")) {
-    attrs.genre_scifi_fantasy = true;
-  }
-  if (genreIds.includes("Q157443")) attrs.genre_comedy = true;
-  if (genreIds.includes("Q200092")) attrs.genre_horror = true;
-  if (genreIds.includes("Q188473")) attrs.genre_action_thriller = true;
-
-  if (occIds.includes("Q937857")) {
-    attrs.footballer = true;
-    attrs.athlete = true;
-  }
-  if (occIds.includes("Q12299841")) {
-    attrs.cricketer = true;
-    attrs.athlete = true;
-  }
-  if (occIds.includes("Q33999") || occIds.includes("Q10800557")) {
-    attrs.actor = true;
-  }
-  if (occIds.includes("Q2526255") || occIds.includes("Q3455803")) {
-    attrs.director = true;
-  }
-  if (occIds.includes("Q177220") || occIds.includes("Q639669")) {
-    attrs.musician = true;
-  }
-  if (occIds.includes("Q82955")) {
-    attrs.politician = true;
-  }
-  if (occIds.includes("Q901")) {
-    attrs.scientist = true;
-  }
+  for (const id of genreIds) if (GENRE_QID_MAP[id]) attrs[GENRE_QID_MAP[id]] = true;
+  for (const id of occIds) for (const role of OCCUPATION_QID_MAP[id] || []) attrs[role] = true;
   if (pubYear !== null) {
     attrs.released_after_2010 = pubYear > 2010;
     attrs.released_after_2020 = pubYear > 2020;
@@ -482,8 +471,9 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
   if (attrs.human) {
     if (deathYear !== null) {
       attrs.alive = false;
-    } else if (birthYear !== null && birthYear >= 1910) {
-      attrs.alive = true;
+    }
+    if (birthYear !== null) {
+      for (const year of [1950, 1980, 2000]) attrs["birth_before_" + year] = birthYear < year;
     }
   }
 
@@ -495,7 +485,7 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
     }
   }
 
-  const aliases = [];
+  const aliases = Object.values(rawEntity.labels || {}).map(item => item.value).filter(value => value && value !== label);
   for (const list of Object.values(rawEntity.aliases || {})) {
     for (const a of list.slice(0, 4)) {
       if (a?.value) aliases.push(a.value);
@@ -506,6 +496,7 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
   const popularity =
     sitelinks > 0 ? Math.min(100, Math.round((Math.log10(sitelinks + 1) / 2) * 100)) : 25;
   const enwikiTitle = rawEntity.sitelinks?.enwiki?.title || label;
+  const relationships = wikidataRelations(claims, detectedCategory);
 
   return {
     id: `wd_${rawEntity.id}`,
@@ -513,7 +504,8 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
     aliases: [...new Set(aliases)].slice(0, 8),
     category: detectedCategory,
     types: types.length > 0 ? [...new Set(types)] : [detectedCategory],
-    attributes: attrs,
+    attributes: { ...attrs, ...relationAttributes(relationships) },
+    relationships: { wikidata: relationships },
     metadata: {
       popularity,
       sourceConfidence: 0.96,
@@ -521,6 +513,7 @@ export function mapWikidataRecordToEntity(rawEntity, categoryHint = "anything") 
       summary: desc.slice(0, 120),
       wikipediaTitle: enwikiTitle,
       wikidataInstanceIds: instanceIds,
+      wikidataGraphVersion: 1,
       sources: [
         {
           name: "wikidata",
@@ -542,6 +535,7 @@ export function mergeEntityRecords(primary, secondary) {
     primary.metadata?.trustLevel !== "player_submitted";
   const base = primaryVerified ? primary : secondary;
   const other = base === primary ? secondary : primary;
+  const graph = { ...(other.relationships?.wikidata || {}), ...(base.relationships?.wikidata || {}) };
 
   return {
     ...base,
@@ -554,9 +548,16 @@ export function mergeEntityRecords(primary, secondary) {
       ...(other.attributes || {}),
       ...(base.attributes || {}),
     },
+    relationships: { ...other.relationships, ...base.relationships, wikidata: graph },
     metadata: {
       ...other.metadata,
       ...base.metadata,
+      provisionalAttributeKeys: [...new Set([
+        ...(base.metadata?.provisionalAttributeKeys || []),
+        ...(other.metadata?.provisionalAttributeKeys || []).filter(key => typeof base.attributes?.[key] !== "boolean"),
+      ])],
+      attributeReliability: { ...other.metadata?.attributeReliability, ...base.metadata?.attributeReliability },
+      learnedQuestions: { ...other.metadata?.learnedQuestions, ...base.metadata?.learnedQuestions },
       popularity: Math.max(
         Number(base.metadata?.popularity || 0),
         Number(other.metadata?.popularity || 0)
@@ -566,6 +567,11 @@ export function mergeEntityRecords(primary, secondary) {
         Number(other.metadata?.sourceConfidence || 0.7)
       ),
       summary: base.metadata?.summary || other.metadata?.summary || "",
+      ...(base.metadata?.evidenceText || other.metadata?.evidenceText ? {
+        evidenceText: [...new Set([
+          base.metadata?.evidenceText, other.metadata?.evidenceText,
+        ].filter(Boolean))].join("\n").slice(0, 1800),
+      } : {}),
       wikipediaTitle:
         base.metadata?.wikipediaTitle || other.metadata?.wikipediaTitle || base.label,
       wikidataInstanceIds: [
@@ -621,17 +627,19 @@ export class ExternalKnowledgeRetriever {
     this.maxCacheEntries = maxCacheEntries;
     this.queryCache = new Map();
     this.summaryCache = new Map();
-    this.externalCooldownUntil = 0;
+    this.labelCache = new Map();
+    this.cooldownUntilByOrigin = new Map();
   }
 
   async _fetchJsonDetailed(url) {
     if (typeof this.fetchFn !== "function") return { ok: false, data: null };
-    if (this.isCoolingDown()) {
+    const origin = new URL(url).origin;
+    if (this.isCoolingDown(origin)) {
       return { ok: false, rateLimited: true, data: null };
     }
     try {
       const res = await this.fetchFn(url, {
-        headers: { "User-Agent": "MindPeek/4.0 (open-world-guessing-engine)" },
+        headers: { "User-Agent": "MindPeek/5.0 (https://github.com/vsjerry29/mindpeek)" },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       if (!res?.ok) {
@@ -640,19 +648,147 @@ export class ExternalKnowledgeRetriever {
           const retryMs = /^\d+(?:\.\d+)?$/.test(retryAfter || "")
             ? Number(retryAfter) * 1000
             : Date.parse(retryAfter || "") - Date.now();
-          this.externalCooldownUntil = Date.now() + Math.max(8_000, retryMs || 0);
+          this.cooldownUntilByOrigin.set(origin, Date.now() + Math.max(8_000, retryMs || 0));
         }
         return { ok: false, status: res?.status || 0, data: null };
       }
       const data = await res.json();
+      if (data?.error?.code === "maxlag") {
+        const retry = Number(res.headers?.get?.("retry-after")) || Number(data.error.lag) || 8;
+        this.cooldownUntilByOrigin.set(origin, Date.now() + Math.max(8, retry) * 1000);
+        return { ok: false, status: 503, data: null };
+      }
       return { ok: true, data };
     } catch {
       return { ok: false, data: null };
     }
   }
 
-  isCoolingDown() {
-    return Date.now() < this.externalCooldownUntil;
+  isCoolingDown(origin = "https://en.wikipedia.org") {
+    return Date.now() < (this.cooldownUntilByOrigin.get(origin) || 0);
+  }
+
+  async resolveRelationLabels(ids) {
+    const requested = [...new Set(ids)].filter(id => /^Q[1-9]\d*$/.test(id)).slice(0, 24);
+    const missing = requested.filter(id => !this.labelCache.has(id));
+    if (missing.length) {
+      const data = await this._fetchWikidataItems(missing, "labels");
+      for (const id of missing) {
+        const label = data?.[id]?.labels?.en?.value;
+        if (label) this.labelCache.set(id, label);
+      }
+      const unresolved = missing.filter(id => !this.labelCache.has(id));
+      if (unresolved.length) {
+        const params = new URLSearchParams({
+          format: "json",
+          query: `SELECT ?item ?itemLabel WHERE {
+            VALUES ?item { ${unresolved.map(id => `wd:${id}`).join(" ")} }
+            ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "en")
+          }`,
+        });
+        const fetched = await this._fetchJsonDetailed(`https://query.wikidata.org/sparql?${params}`);
+        for (const row of fetched.data?.results?.bindings || []) {
+          const id = /\/(Q[1-9]\d*)$/.exec(row.item?.value || "")?.[1];
+          const label = row.itemLabel?.value;
+          if (unresolved.includes(id) && label && label !== id) this.labelCache.set(id, label);
+        }
+      }
+      while (this.labelCache.size > this.maxCacheEntries) {
+        this.labelCache.delete(this.labelCache.keys().next().value);
+      }
+    }
+    return new Map(requested.filter(id => this.labelCache.has(id)).map(id => [id, this.labelCache.get(id)]));
+  }
+
+  async _fetchWikidataItems(ids, props) {
+    const params = new URLSearchParams({
+      action: "wbgetentities", format: "json", languages: "en", maxlag: "5",
+      props, ids: ids.join("|"),
+    });
+    const response = await this._fetchJsonDetailed(`https://www.wikidata.org/w/api.php?${params}`);
+    return response.ok && !response.data?.error ? response.data?.entities : null;
+  }
+
+  async hydrateRelationRecords(entities, category) {
+    const ids = [...new Set(entities
+      .filter(entity => !entity.metadata?.wikidataGraphVersion)
+      .map(entity => /^wd_(Q[1-9]\d*)$/.exec(entity.id)?.[1]).filter(Boolean))].slice(0, 8);
+    if (!ids.length) return [];
+    const key = id => "hydrate:" + category + ":" + id;
+    const missing = ids.filter(id => {
+      const cached = this.queryCache.get(key(id));
+      return !cached || Date.now() - cached.ts >= this.cacheTtlMs;
+    });
+    if (missing.length) {
+      const records = await this._fetchWikidataItems(missing, "labels|aliases|descriptions|claims|sitelinks");
+      for (const id of missing) {
+        const entity = mapWikidataRecordToEntity(records?.[id], category);
+        if (entity && validateEntityForCategory(entity, category).valid) this._setCache(key(id), [entity]);
+      }
+    }
+    return ids.flatMap(id => this.queryCache.get(key(id))?.entities || []);
+  }
+
+  async searchByRelations({ category, attributes }) {
+    const explicit = Object.entries(attributes || {}).flatMap(([key, answer]) => {
+      const relation = answer === "YES" && readGraphQuestionKey(key, category);
+      return relation ? [relation] : [];
+    }).slice(-2);
+    const filters = explicit.length ? explicit : directGraphFilters(category, attributes);
+    if (!filters.length) return { ok: true, entities: [] };
+    const cacheKey = "graph:" + category + JSON.stringify(filters);
+    const cached = this.queryCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < this.cacheTtlMs) return { ok: true, entities: cached.entities };
+    const where = filters.map(({ property, value }) => `?item wdt:${property} wd:${value} .`).join(" ");
+    // Keep the bounded graph result usable even when the separate entity API is throttled.
+    const query = `SELECT ?item ?itemLabel ?itemDescription (SAMPLE(?type) AS ?instance) WHERE {
+      { SELECT DISTINCT ?item WHERE { ${where} } LIMIT 18 }
+      OPTIONAL { ?item wdt:P31 ?type . }
+      OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "en") }
+      OPTIONAL { ?item schema:description ?itemDescription . FILTER(LANG(?itemDescription) = "en") }
+    } GROUP BY ?item ?itemLabel ?itemDescription`;
+    const params = new URLSearchParams({
+      format: "json", query,
+    });
+    const response = await this._fetchJsonDetailed(`https://query.wikidata.org/sparql?${params}`);
+    if (!response.ok) return { ok: false, entities: [] };
+    const byId = new Map();
+    for (const row of response.data?.results?.bindings || []) {
+      const id = /\/(Q[1-9]\d*)$/.exec(row.item?.value || "")?.[1];
+      if (id && !byId.has(id)) byId.set(id, row);
+    }
+    const ids = [...byId.keys()].slice(0, 18);
+    if (!ids.length) return { ok: true, entities: [] };
+    const records = await this._fetchWikidataItems(ids, "labels|aliases|descriptions|claims|sitelinks");
+    const entities = ids.map(id => {
+      if (records?.[id]) {
+        if (!filters.every(({ property, value }) => getClaimEntityIds(records[id].claims, property).includes(value))) return null;
+        return mapWikidataRecordToEntity(records[id], category);
+      }
+      const row = byId.get(id);
+      const label = row.itemLabel?.value;
+      if (!label || label === id) return null;
+      const relationClaim = value => ({ mainsnak: { datavalue: { value: { id: value } } } });
+      const claims = {};
+      for (const { property, value } of filters) (claims[property] ||= []).push(relationClaim(value));
+      const instance = /\/(Q[1-9]\d*)$/.exec(row.instance?.value || "")?.[1];
+      if (instance) claims.P31 = [relationClaim(instance)];
+      const entity = mapWikidataRecordToEntity({
+        id, labels: { en: { value: label } },
+        descriptions: { en: { value: row.itemDescription?.value || "" } }, claims,
+      }, category);
+      if (entity) {
+        delete entity.metadata.wikidataGraphVersion;
+        entity.metadata.sourceConfidence = 0.86;
+      }
+      return entity;
+    }).filter(entity => validateEntityForCategory(entity, category).valid &&
+      explicit.every(({ property, value }) => entity.relationships?.wikidata?.[property]?.includes(value)));
+    if (entities.length) this._setCache(cacheKey, entities);
+    return {
+      ok: Boolean(records) || entities.length > 0,
+      entities,
+    };
   }
 
   async _fetchJson(url) {
@@ -682,6 +818,78 @@ export class ExternalKnowledgeRetriever {
     return res;
   }
 
+  // Resolve competing catalog records in one request. A matching title isn't
+  // sufficient: redirects and homonyms must resolve to the same Wikidata ID.
+  async compareCatalogLeaders(leaders) {
+    const candidates = leaders.filter(({ entity, independentSupportClusters, strongContradictions }) =>
+      independentSupportClusters >= 2 && strongContradictions === 0 &&
+      /^wd_Q[1-9]\d*$/.test(entity.id) && !entity.metadata?.evidenceText &&
+      !entity.metadata?.provisionalAttributeKeys?.length && entity.metadata?.wikipediaTitle &&
+      !entity.metadata.wikipediaTitle.includes("|")
+    ).slice(0, 4);
+    if (candidates.length < 2 || this.isCoolingDown()) return [];
+    const key = id => "intro:" + id;
+    const missing = candidates.filter(({ entity }) => {
+      const cached = this.queryCache.get(key(entity.id));
+      return !cached || Date.now() - cached.ts > cached.ttlMs;
+    });
+    if (missing.length) {
+      const params = new URLSearchParams({
+        action: "query", titles: missing.map(({ entity }) => entity.metadata.wikipediaTitle).join("|"),
+        redirects: "1", prop: "extracts|description|pageprops", ppprop: "wikibase_item|disambiguation",
+        exintro: "1", explaintext: "1", exlimit: String(missing.length), exchars: "1200",
+        format: "json", formatversion: "2",
+      });
+      const result = await this._fetchJsonDetailed("https://en.wikipedia.org/w/api.php?" + params);
+      const pages = result.data?.query?.pages;
+      if (Array.isArray(pages)) {
+        for (const { entity } of missing) {
+          const page = pages.find(p => p.extract && !Object.hasOwn(p.pageprops || {}, "disambiguation") &&
+            "wd_" + p.pageprops?.wikibase_item === entity.id);
+          // Cache the public passage alone. Predictions and answers stay session-local.
+          this._setCache(key(entity.id), page ? [page.extract.slice(0, 1200)] : []);
+        }
+      }
+    }
+    return candidates.flatMap(({ entity }) => {
+      const cached = this.queryCache.get(key(entity.id));
+      const text = cached?.entities?.[0];
+      if (!text || Date.now() - cached.ts > cached.ttlMs) return [];
+      const lead = text.split(/(?<=[.!?])\s+(?=[A-Z])/u)[0];
+      const added = Object.entries(extractDistinctiveTraits(lead, entity.category))
+        .filter(([attr]) => typeof entity.attributes[attr] !== "boolean");
+      return [{
+        ...entity,
+        attributes: { ...Object.fromEntries(added), ...entity.attributes },
+        metadata: { ...entity.metadata, evidenceText: text,
+          attributeReliability: { ...entity.metadata.attributeReliability,
+            ...Object.fromEntries(added.map(([attr]) => [attr, 0.84])) },
+          sourceEvidence: [...new Set([...(entity.metadata.sourceEvidence || []), ...added.map(([attr]) => attr)])],
+        },
+      }];
+    });
+  }
+
+  async findSupportingPassages(entity, history) {
+    const title = entity.metadata?.wikipediaTitle;
+    if (!title || this.isCoolingDown()) return entity;
+    const params = new URLSearchParams({
+      action: "query", prop: "extracts", titles: title, redirects: "1",
+      explaintext: "1", exsectionformat: "plain", format: "json", formatversion: "2",
+    });
+    const response = await this._fetchJsonDetailed(`https://en.wikipedia.org/w/api.php?${params}`);
+    const text = response.data?.query?.pages?.[0]?.extract;
+    const passages = selectEvidencePassages(text, history);
+    if (!passages) return entity;
+    return {
+      ...entity,
+      metadata: {
+        ...entity.metadata,
+        evidenceText: `${passages}\n${entity.metadata.evidenceText || ""}`.slice(0, 1800),
+      },
+    };
+  }
+
   _setCache(key, entities, ttlOverride = null) {
     if (this.queryCache.size >= this.maxCacheEntries) {
       const oldestKey = this.queryCache.keys().next().value;
@@ -701,11 +909,15 @@ export class ExternalKnowledgeRetriever {
     if (batchExtracts) {
       const params = new URLSearchParams({
         action: "query", generator: "search", gsrsearch: query, gsrnamespace: "0", gsrlimit: "8",
+        list: "search", srsearch: query, srnamespace: "0", srlimit: "8", srprop: "snippet",
         prop: "extracts|description|pageprops", exintro: "1", explaintext: "1", exlimit: "8",
         ppprop: "disambiguation|wikibase_item", format: "json", formatversion: "2",
       });
       const response = await this._fetchJsonDetailed(`https://en.wikipedia.org/w/api.php?${params}`);
       const pages = response.data?.query?.pages || [];
+      const snippets = new Map((response.data?.query?.search || []).map(hit => [
+        hit.pageid, String(hit.snippet || "").replace(/<[^>]*>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&"),
+      ]));
       return {
         ok: response.ok,
         entities: pages
@@ -715,6 +927,7 @@ export class ExternalKnowledgeRetriever {
             title: page.title,
             description: page.description,
             extract: page.extract,
+            searchSnippet: snippets.get(page.pageid),
             wikibase_item: page.pageprops?.wikibase_item,
           }, category))
           .filter((entity) => validateEntityForCategory(entity, category).valid),
@@ -772,6 +985,7 @@ export class ExternalKnowledgeRetriever {
         sourceConfidence: 0.86,
         trustLevel: TRUST_LEVELS.VERIFIED_EXTERNAL,
         summary: String(page.description || page.extract || "").slice(0, 140),
+        evidenceText: [page.searchSnippet, text].filter(Boolean).join("\n").slice(0, 1200),
         wikipediaTitle: label,
         wikidataId: page.wikibase_item,
         sources: [{
@@ -819,11 +1033,14 @@ export class ExternalKnowledgeRetriever {
 
     // Avoid external Wikidata round-trip if local KB already holds a strong verified hit with attributes
     const hasRichLocalHit = found.some(
-      (e) => Object.keys(e.attributes || {}).length >= 5 && e.metadata?.trustLevel !== TRUST_LEVELS.PROVISIONAL
+      (e) => [e.label, ...(e.aliases || [])].some(name => normalizeKey(name) === normalizeKey(query)) &&
+        Object.keys(e.attributes || {}).length >= 5 && e.metadata?.trustLevel !== TRUST_LEVELS.PROVISIONAL
     );
 
     if (!descriptiveConceptQuery && !hasRichLocalHit) {
-      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&limit=${this.maxPerQuery}&search=${encodeURIComponent(
+      const language = searchLanguage(query);
+      const languages = language === "en" ? "en" : "en|" + language;
+      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=${language}&limit=${this.maxPerQuery}&search=${encodeURIComponent(
         query
       )}`;
       const searchResp = await this._fetchJsonDetailed(searchUrl);
@@ -832,7 +1049,7 @@ export class ExternalKnowledgeRetriever {
       } else {
         const ids = (searchResp.data?.search || []).map((item) => item.id).filter(Boolean);
         if (ids.length > 0) {
-          const detailUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&languages=en&props=labels|aliases|descriptions|claims|sitelinks&ids=${encodeURIComponent(
+          const detailUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&languages=${languages}&props=labels|aliases|descriptions|claims|sitelinks&ids=${encodeURIComponent(
             ids.join("|")
           )}`;
           const detailResp = await this._fetchJsonDetailed(detailUrl);
@@ -855,7 +1072,7 @@ export class ExternalKnowledgeRetriever {
       }
     }
 
-    if (found.length === 0) {
+    if (!found.length || (!descriptiveConceptQuery && !found.some(e => [e.label, ...(e.aliases || [])].some(name => normalizeKey(name) === normalizeKey(query))))) {
       const wikiRes = await this._fetchWikipediaFallback(query, category, {
         descriptiveConceptQuery,
         batchExtracts: descriptive,
@@ -866,7 +1083,7 @@ export class ExternalKnowledgeRetriever {
 
     const deduped = deduplicateCandidates(found);
     if (knowledgeBase && !descriptiveConceptQuery && deduped.length > 0) {
-      knowledgeBase.addMany(deduped);
+      knowledgeBase.ingestVerifiedEntities(deduped);
     }
     // Never cache empty failures when remote API failed/rate-limited; shorter TTL for valid empty hits
     if (deduped.length > 0) {
@@ -890,11 +1107,11 @@ export class ExternalKnowledgeRetriever {
       .slice(0, maxToEnrich);
 
     if (sparse.length === 0) return [];
+    const summaries = await Promise.all(sparse.map(ent => this._fetchWikipediaSummary(ent.metadata?.wikipediaTitle || ent.label)));
     const enriched = [];
-    for (const ent of sparse) {
+    for (const [index, ent] of sparse.entries()) {
       const title = ent.metadata?.wikipediaTitle || ent.label;
-      const sumResp = await this._fetchWikipediaSummary(title);
-      const sum = sumResp.data;
+      const sum = summaries[index]?.data;
       if (!sum || sum.type === "disambiguation") continue;
       const extractText = `${sum.description || ""} ${sum.extract || ""}`.trim();
       const inferred = extractTraitsFromTextDescription(extractText, category);
@@ -904,6 +1121,7 @@ export class ExternalKnowledgeRetriever {
         metadata: {
           ...ent.metadata,
           summary: ent.metadata?.summary || String(sum.description || sum.extract || "").slice(0, 120),
+          evidenceText: extractText.slice(0, 1200),
           wikipediaTitle: sum.title || title,
         },
       });
@@ -918,9 +1136,11 @@ export class ExternalKnowledgeRetriever {
   async searchAndRetrieve({
     queries = [],
     descriptiveQueries = [],
+    lookupTitles = [],
     category = "anything",
     knowledgeBase = null,
     knownAttributes = null,
+    observations = [],
     limit = 10,
   } = {}) {
     const cleanQueries = [...new Set(queries.map((q) => String(q || "").trim()).filter(Boolean))].slice(
@@ -930,19 +1150,34 @@ export class ExternalKnowledgeRetriever {
     if (cleanQueries.length === 0) return [];
 
     const describes = new Set(descriptiveQueries);
-    const batches = await Promise.all(cleanQueries.map((query) =>
-      this._retrieveSingleQuery(query, category, knowledgeBase, describes.has(query))
-    ));
+    const titles = cleanQueries.filter(query => lookupTitles.includes(query) && !describes.has(query));
+    const batches = await Promise.all([
+      titles.length ? Promise.all(titles.map(async title => {
+        const response = await this._fetchWikipediaSummary(title);
+        if (!response.data || response.data.type === "disambiguation") {
+          return this._retrieveSingleQuery(title, category, knowledgeBase);
+        }
+        const candidate = this._buildWikipediaCandidate(response.data, category);
+        return validateEntityForCategory(candidate, category).valid &&
+          isAcceptableSearchMatch(title, candidate) ? [candidate] : [];
+      })).then(matches => matches.flat()) : [],
+      ...cleanQueries.filter(query => !titles.includes(query)).map(query =>
+        this._retrieveSingleQuery(query, category, knowledgeBase, describes.has(query))
+      ),
+    ]);
 
     let combined = deduplicateCandidates(batches.flat()).filter(
       (ent) => validateEntityForCategory(ent, category).valid
     );
 
     if (knownAttributes && Object.keys(knownAttributes).length > 0) {
-      combined = combined.filter((ent) => isCompatibleWithEvidence(ent, knownAttributes));
+      combined = combined.filter((ent) => isCompatibleWithEvidence(ent, knownAttributes, observations));
     }
 
-    return combined.slice(0, limit);
+    const history = observations.length ? observations : Object.entries(knownAttributes || {}).map(([attribute, answer]) => ({ attribute, answer }));
+    if (!history.length) return combined.slice(0, limit);
+    return combined.map(entity => ({ entity, score: scoreEntityEvidence(entity, history).evidenceLog }))
+      .sort((a, b) => b.score - a.score).slice(0, limit).map(item => item.entity);
   }
 
   async resolveCanonicalEntity(name, category = "anything", knowledgeBase = null) {
@@ -951,7 +1186,9 @@ export class ExternalKnowledgeRetriever {
 
     if (knowledgeBase) {
       const local = knowledgeBase.searchAlias(clean, 3, { category });
-      if (local.length > 0) return local[0];
+      const exact = local.find(entity => [entity.label, ...(entity.aliases || [])]
+        .some(alias => normalizeKey(alias) === normalizeKey(clean)));
+      if (exact) return exact;
     }
 
     const fetched = await this.searchAndRetrieve({
@@ -968,7 +1205,6 @@ export class ExternalKnowledgeRetriever {
           normalizeKey(e.label) === targetKey ||
           (e.aliases || []).some((a) => normalizeKey(a) === targetKey)
       ) ||
-      fetched[0] ||
       null
     );
   }

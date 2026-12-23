@@ -1,3 +1,5 @@
+import { seedKnowledgeBase } from "./knowledge/seedData.js";
+import { installCatalog } from "./knowledge/catalog.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -100,9 +102,10 @@ export function createMindPeekApp({
   }
   const store = new GameStore(databasePath, { tursoClient, disableRemoteSync });
   const resolvedKbPath =
-    knowledgeDatabasePath ?? (databasePath === ":memory:" ? ":memory:" : undefined);
+    knowledgeDatabasePath ?? (databasePath === ":memory:" || process.env.VERCEL === "1" ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ? ":memory:" : path.resolve("server/data/knowledge.db"));
   const knowledgeBase = new KnowledgeBase(resolvedKbPath);
-  if (resolvedKbPath !== ":memory:") installReviewedProfiles(knowledgeBase);
+  if (databasePath !== ":memory:" || resolvedKbPath !== ":memory:") installReviewedProfiles(knowledgeBase);
   const knowledgeSync = store.turso?.enabled
     ? new TursoKnowledgeSync({
         tursoClient: store.turso,
@@ -122,6 +125,11 @@ export function createMindPeekApp({
     callGeminiFn,
     callGroqFn,
   });
+
+  if (databasePath == null && knowledgeDatabasePath == null) {
+    seedKnowledgeBase(knowledgeBase, { fillMissing: true });
+    installCatalog(knowledgeBase);
+  }
 
   const passThrough = (_req, _res, next) => next();
   const startLimiter = disableRateLimit
@@ -592,6 +600,7 @@ export function createMindPeekApp({
           canonicalPredicate: canon.semanticPredicate,
           relationship: canon.relationship,
           ...(attrKey ? { attribute: attrKey } : {}),
+          informationGain: working.engineState?.lastQuestionInfoGain ?? 0,
           answer: cleanAnswer,
         },
       ];

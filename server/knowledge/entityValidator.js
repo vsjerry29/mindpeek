@@ -1,3 +1,4 @@
+import { scoreEntityEvidence } from "../engine/probability.js";
 import { normalizeKey } from "./normalizer.js";
 
 const META_NOISE_LABEL_RE =
@@ -117,7 +118,7 @@ const NON_OBJECT_P31 = new Set([
 export function isNonEntityNoise(entity) {
   const label = String(entity?.label || "").trim();
   const summary = String(entity?.metadata?.summary || "").trim();
-  if (!label) return true;
+  if (!label || /[\p{Cc}\uFFFD]/u.test(label)) return true;
   if (META_NOISE_LABEL_RE.test(label)) return true;
   if (META_NOISE_DESC_RE.test(summary)) return true;
   return false;
@@ -339,7 +340,15 @@ export function isAcceptableSearchMatch(query, candidate) {
  * Checks whether an incoming discovered candidate directly contradicts hard confirmed
  * session evidence (used to filter out irrelevant LLM/Wikidata proposals at discovery time).
  */
-export function isCompatibleWithEvidence(entity, expandedKnown = {}) {
+export function isCompatibleWithEvidence(entity, expandedKnown = {}, history = []) {
+  // Rescue a sourced match when independent observations outweigh a single
+  // mistake. The ordinary posterior still charges the full conflict cost.
+  if (history.length && entity?.metadata?.trustLevel === "verified_external" &&
+      !entity.metadata.provisionalAttributeKeys?.length) {
+    const summary = scoreEntityEvidence(entity, history);
+    if (summary.strongContradictions === 1 && summary.independentSupportClusters >= 3 &&
+        summary.evidenceLog > 0) return true;
+  }
   const attrs = entity?.attributes || {};
   let hardConflicts = 0;
 

@@ -113,6 +113,12 @@ export function validateStoredEntity(
     return { valid: false, reason: "missing_id_or_label" };
   }
 
+  // Historical rows merged unverified model output into source claims
+  // without per-fact provenance. Do not reuse those as verified evidence.
+  if (entity.metadata?.provisionalAttributeKeys?.length ||
+      entity.metadata?.sources?.some?.(source => source?.name === "llm_discovery")) {
+    return { valid: false, reason: "unverified_model_evidence" };
+  }
   if (SYNTHETIC_PLACEHOLDER_RE.test(label) || /^TEST\d+$/i.test(id)) {
     return { valid: false, reason: "synthetic_placeholder_entity" };
   }

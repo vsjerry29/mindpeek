@@ -1,9 +1,9 @@
 import { getAvailableQuestions, isRedundant, meetsRequirements, propagateImplications } from "./questionGraph.js";
 import {
-  extractQuestionTraitDependencies,
   resolveCanonicalQuestion,
   validateSimpleQuestion,
 } from "./questionLanguage.js";
+import { OCCUPATION_QID_MAP, GENRE_QID_MAP, COUNTRY_QID_TO_ATTR } from "../knowledge/graphFacts.js";
 import { canonicalizeAttributeKey } from "./questionRegistry.js";
 import { detectQuestionIssue } from "../services/aiClient.js";
 
@@ -12,6 +12,16 @@ import { detectQuestionIssue } from "../services/aiClient.js";
  * Every candidate question — static KB, concept-space, fresh LLM, buffered, or recovery clarifier —
  * passes through this exact gate + canonical session history before reaching a player.
  */
+// Keep graph IDs for discovery while sharing the question history.
+function equivalentFact(key) {
+  if (key === "birth_before_1950") return "historical";
+  const [, property, id] = /^wd_(p106|p136|p17)_(q[0-9]+)$/.exec(key || "") || [];
+  if (!id) return key;
+  const qid = id.toUpperCase();
+  return (property === "p106" ? OCCUPATION_QID_MAP[qid]?.[0] :
+    property === "p136" ? GENRE_QID_MAP[qid] : COUNTRY_QID_TO_ATTR[qid]) || key;
+}
+
 export function evaluateQuestionQualityGate({
   question,
   attribute = null,
@@ -46,7 +56,10 @@ export function evaluateQuestionQualityGate({
   const cleanText = simple.simplified;
   const canonicalAttr = canonicalizeAttributeKey(attribute) || attribute;
   const canonRecord = resolveCanonicalQuestion(cleanText, canonicalAttr, category);
-  const dependencies = extractQuestionTraitDependencies(cleanText, category);
+  if (Object.keys(expanded).some(key => key !== canonicalAttr && equivalentFact(key) === equivalentFact(canonicalAttr))) {
+    return { valid: false, question: cleanText, reason: "equivalent_fact_already_asked" };
+  }
+  const dependencies = canonRecord.dependencies;
   const domainTraits = [canonicalAttr, canonRecord.canonicalId, ...dependencies].filter(Boolean);
   if (domainTraits.some((trait) =>
     !trait.startsWith("dyn_") && !trait.startsWith("concept_") &&

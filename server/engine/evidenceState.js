@@ -2,6 +2,7 @@ import { getUnresolvedSemanticDimensions, updateConceptHypotheses } from "./conc
 import { normalizeAnswer, resolveCorrelationGroup } from "./probability.js";
 import { getQuestionDefinition, propagateImplications } from "./questionGraph.js";
 import { canonicalizeAttributeKey, resolveCanonicalQuestion } from "./questionRegistry.js";
+import { buildEvidenceQueries } from "./openWorldEvidence.js";
 
 const DISCOVERY_REGIONS = [
   ["origin_egypt", "Egyptian"], ["origin_yemen", "Yemen"], ["origin_italy", "Italian"],
@@ -14,6 +15,9 @@ const DISCOVERY_REGIONS = [
 
 const DISCOVERY_TERMS = {
   characters: {
+    running_sport: "runner", olympic_competitor: "Olympian", racket_sport: "racket sport",
+    aquatic_sport: "aquatic sport", combat_sport: "combat sport", cricketer: "cricketer",
+    novel_author: "novelist", theatre_author: "playwright", poet: "poet", athlete: "athlete",
     lived_in_ancient_times: "ancient", philosopher: "philosopher", mathematician: "mathematician",
     criminal_role: "assassin", villain_antagonist: "villain", scientist: "scientist", historical: "historical",
     actress: "actress", footballer: "footballer", actor: "actor", director: "film director",
@@ -232,6 +236,7 @@ export function buildSessionEvidenceState({
       stagnationRecoveries: Number(discoveryState.stagnationRecoveries || 0),
     },
     fallbackSearchQueries,
+    evidenceSearchQueries: buildEvidenceQueries(category, history),
   };
 }
 

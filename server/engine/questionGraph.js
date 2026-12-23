@@ -2249,6 +2249,21 @@ const ATTRIBUTE_RULES = {
 };
 
 const DISTINCTIVE_PARENT_TRAITS = {
+  running_sport: "athlete", aquatic_sport: "athlete", racket_sport: "athlete", combat_sport: "athlete",
+  novel_author: "writer", theatre_author: "writer",
+  plays_keyboard: "musician", plays_guitar: "musician", poet: "writer",
+  film_industry_hindi: "actor", film_industry_tamil: "actor", olympic_competitor: "athlete",
+  physics_research: "scientist", life_science: "scientist", visual_artist: "human",
+  medical_professional: "human", stage_dancer: "human", wind_instrument: "musical_instrument",
+  keyboard_instrument: "musical_instrument", port_city: "city",
+  bird_of_prey: "bird", marsupial: "mammal", feline: "mammal", reptile_snake: "reptile",
+  marine_habitat: "aquatic", short_film: "movie", volcanic: "natural_feature",
+  voice_performer: "human", sports_coach: "athlete", head_of_government: "politician",
+  composer_music: "human", birth_before_1950: "human", birth_before_1980: "human", birth_before_2000: "human",
+  rodent_species: "mammal", primate_species: "mammal", insect_species: "invertebrate",
+  string_instrument: "musical_instrument", percussion_instrument: "musical_instrument", footwear_item: "wearable",
+  alcoholic_drink: "beverage", flatbread_food: "baked_bread_pastry", lake_place: "water_body",
+  mountain_place: "natural_feature", sitcom_format: "tv_series", reality_format: "tv_series",
   blind_animal: "cave_dwelling",
   adult_external_gills: "amphibian",
   wild_goat: "has_horns_antlers",
@@ -2410,6 +2425,13 @@ export function getFocusedAttributes(category, known) {
         "human_species", "supernatural_powers", "villain_antagonist", "hero_protagonist", "tv_series",
       ];
       if (known.animated === "YES" && !known.anime_character) return ["anime_character"];
+      if (known.human === "NO" || known.fictional === "YES") {
+        const mediumKnown = [known.tv_series, known.movie, known.video_game_character,
+          known.comic_character, known.book_character].includes("YES");
+        if (!mediumKnown) return ["tv_series", "movie", "animated", "live_action", "video_game_character"];
+      }
+      if (known.athlete === "YES") return ["footballer", "cricketer", "olympic_competitor", "running_sport", "racket_sport", "aquatic_sport", "combat_sport"];
+      if (known.writer === "YES") return ["novel_author", "theatre_author", "poet"];
       return known.historical === "YES" || known.scientist === "YES"
         ? ["mathematician", "philosopher", "lived_in_ancient_times"] : [];
     case "animals":
@@ -2525,9 +2547,29 @@ function meetsExpandedRequirements(attribute, expanded, category) {
       !categoryDefinition.categories.includes(category) && !getGeographyLevel(attribute)) {
     return false;
   }
+  if (category === "anything") {
+    if (attribute.startsWith("released_") && ![expanded.movie, expanded.tv_series].includes("YES")) return false;
+    if ((expanded.abstract_concept === "YES" || expanded.abstract_concept === "PROBABLY_YES") &&
+        ["NO", "PROBABLY_NO"].includes(expanded.physical_object) &&
+        (attribute.startsWith("genre_") || ["movie", "tv_series", "fictional", "animated", "live_action"].includes(attribute))) return false;
+  }
+  const date = /^(birth|debut)_before_(\d{4})$/.exec(attribute);
+  if (date) {
+    if (category === "anything" && date[1] === "debut" && expanded.movie !== "YES" && expanded.tv_series !== "YES") return false;
+    // One fine-grained date question per round. Never re-ask a bound already known.
+    if (Object.keys(expanded).some(key => key.startsWith(date[1] + "_before_"))) return false;
+    if (date[1] === "debut") {
+      const year = Number(date[2]);
+      if (expanded.released_before_1995 !== (year < 1995 ? "YES" : "NO")) return false;
+      if (year >= 1995 && expanded.released_after_2010 !== (year > 2010 ? "YES" : "NO")) return false;
+      if (expanded.released_after_2020 === "YES") return false;
+    }
+  }
   const anime = expanded.anime_character === "YES";
   const animatedCharacter = anime || (expanded.animated === "YES" && expanded.human !== "YES");
   if (category === "characters" || (category === "anything" && anime)) {
+    if (expanded.comic_character === "NO" && expanded.superhero !== "YES" &&
+        (attribute === "marvel" || attribute === "dc")) return false;
     if (animatedCharacter && (
       getGeographyLevel(attribute) || attribute.startsWith("origin_") ||
       attribute.startsWith("birthplace_") || attribute.startsWith("residence_") || attribute === "multi_origin"

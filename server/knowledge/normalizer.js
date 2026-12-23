@@ -14,7 +14,15 @@ export function normalizeKey(text) {
   return normalizeLabel(text)
     .toLowerCase()
     .replace(/^(a|an|the)\s+/i, "")
-    .replace(/[^a-z0-9]/g, "");
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+}
+
+// Fold Latin accents for lookup only. Never strip vowel signs in other scripts
+// or use this lossy form to merge entities.
+export function lookupKey(label) {
+  return normalizeKey(label).normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1").normalize("NFC");
 }
 
 export function normalizeAttributeKey(attribute) {

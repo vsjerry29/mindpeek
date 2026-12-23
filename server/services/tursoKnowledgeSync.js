@@ -1,3 +1,4 @@
+import { retrievalEvidence, rankedQuery } from "../knowledge/retrieval.js";
 import { validateStoredEntity } from "../knowledge/migration.js";
 import { normalizeKey } from "../knowledge/normalizer.js";
 
@@ -159,6 +160,15 @@ export class TursoKnowledgeSync {
             )`,
           },
           {
+            sql: "CREATE INDEX IF NOT EXISTS idx_kb_round_unresolved ON kb_completed_games(target_name, category, session_id) WHERE target_entity_id IS NULL",
+          },
+          {
+            sql: "CREATE INDEX IF NOT EXISTS idx_kb_round_target ON kb_completed_games(target_entity_id, category, session_id)",
+          },
+          {
+            sql: "CREATE INDEX IF NOT EXISTS idx_kb_attr_entity ON kb_attribute_index(entity_id, attribute)",
+          },
+          {
             sql: `CREATE TABLE IF NOT EXISTS kb_learning_state (
               state_key TEXT PRIMARY KEY,
               payload_json TEXT NOT NULL,
@@ -228,18 +238,25 @@ export class TursoKnowledgeSync {
             sql: "SELECT state_key, payload_json FROM kb_learning_state LIMIT 10",
             args: [],
           },
+          {
+            sql: `SELECT g.*, e.entity_json
+              FROM kb_completed_games g LEFT JOIN kb_entities e ON e.id = g.target_entity_id
+              ORDER BY g.created_at DESC, g.session_id DESC LIMIT ?`,
+            args: [96],
+          },
         ]);
 
         const entityRows = outputs?.[0]?.rows || [];
         const claimRows = outputs?.[1]?.rows || [];
         const stateRows = outputs?.[2]?.rows || [];
+        const roundRows = outputs?.[3]?.rows || [];
 
         const validEntities = [];
         for (const row of entityRows) {
           try {
             const parsed = JSON.parse(row.entity_json);
             if (validateStoredEntity(parsed, parsed.category).valid) {
-              validEntities.push(parsed);
+              validEntities.push(this._preserveLearning(parsed, this.knowledgeBase.get?.(parsed.id)));
             }
           } catch {
             // Skip malformed remote row
@@ -252,6 +269,22 @@ export class TursoKnowledgeSync {
 
         if (claimRows.length > 0 && this.knowledgeBase?.storage?.mergeProvisionalClaims) {
           this.knowledgeBase.storage.mergeProvisionalClaims(claimRows);
+        }
+        for (const round of [...roundRows].reverse()) {
+          try {
+            if (round.entity_json && round.target_entity_id && !this.knowledgeBase.get(round.target_entity_id)) {
+              const entity = JSON.parse(round.entity_json);
+              if (validateStoredEntity(entity, round.category).valid) this.knowledgeBase.add(entity);
+            }
+            const history = JSON.parse(round.history_json || "[]");
+            if (Array.isArray(history)) this.knowledgeBase.recordCompletedGame({
+              sessionId: round.session_id, category: round.category, targetName: round.target_name,
+              targetEntityId: round.target_entity_id, won: Boolean(round.won), history,
+              questionsAsked: round.questions_asked, wrongGuesses: round.wrong_guesses,
+            });
+          } catch {
+            // Keep syncing when a legacy round has an invalid payload.
+          }
         }
 
         let hydratedStats = 0;
@@ -359,6 +392,7 @@ export class TursoKnowledgeSync {
       });
 
       if (includeIndexes) {
+        stmts.push({ sql: "DELETE FROM kb_attribute_index WHERE entity_id = ?", args: [ent.id] });
         for (const [attr, val] of Object.entries(ent.attributes || {})) {
           if (val !== true && val !== false) continue;
           stmts.push({
@@ -425,12 +459,28 @@ export class TursoKnowledgeSync {
     }
   }
 
-  /**
-   * Fetches ONLY a bounded slice (<= 220) of relevant indexed candidates from Turso
-   * instead of downloading the entire 10k-100k+ database on serverless requests.
-   */
+  _preserveLearning(preferred, other) {
+    const learned = other?.metadata?.learnedAttributeKeys || [];
+    if (!learned.length) return preferred;
+    const attributes = { ...preferred.attributes };
+    const metadata = { ...preferred.metadata };
+    for (const attribute of learned) {
+      if (typeof attributes[attribute] === "boolean" || typeof other.attributes[attribute] !== "boolean") continue;
+      attributes[attribute] = other.attributes[attribute];
+      metadata.learnedAttributeKeys = [...new Set([...(metadata.learnedAttributeKeys || []), attribute])];
+      metadata.attributeReliability = { ...metadata.attributeReliability,
+        [attribute]: other.metadata.attributeReliability?.[attribute] ?? 0.6 };
+      if (other.metadata.learnedQuestions?.[attribute]) metadata.learnedQuestions = {
+        ...metadata.learnedQuestions, [attribute]: other.metadata.learnedQuestions[attribute],
+      };
+      metadata.hasLearnedFacts = true;
+    }
+    return { ...preferred, attributes, metadata };
+  }
+
   async fetchCandidatesForTurn({
     category = "anything",
+    observed, expanded,
     positiveAttrs = [],
     negativeAttrs = [],
     excludeIds = [],
@@ -438,11 +488,10 @@ export class TursoKnowledgeSync {
   } = {}) {
     if (!this.enabled) return [];
     const targetCat = category && category !== "anything" ? category : null;
-    const pos = [...new Set((positiveAttrs || []).filter(Boolean))].slice(0, 24).sort();
-    const neg = [...new Set((negativeAttrs || []).filter(Boolean))].slice(0, 24).sort();
+    const evidence = retrievalEvidence(positiveAttrs, negativeAttrs, observed, expanded);
     const excluded = [...new Set(excludeIds)].slice(0, 80).sort();
     const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 220, 1), 220);
-    const cacheSig = JSON.stringify([targetCat, pos, neg, excluded, safeLimit]);
+    const cacheSig = JSON.stringify([targetCat, evidence, excluded, safeLimit]);
     const cached = this.turnQueryCache.get(cacheSig);
     if (cached && Date.now() - cached.ts < 60_000) {
       return cached.entities.filter((e) => !excludeIds.includes(e.id));
@@ -450,40 +499,15 @@ export class TursoKnowledgeSync {
 
     try {
       await this.initRemote();
-      const allAttrs = [...new Set([...pos, ...neg])];
-      const fallbackBudget = allAttrs.length === 0 ? safeLimit : Math.floor(safeLimit * 0.15);
+      const fallbackBudget = evidence.length ? 0 : safeLimit;
       const exclusion = (column) => excluded.length
         ? ` AND ${column} NOT IN (${excluded.map(() => "?").join(",")})`
         : "";
       const stmts = [];
 
-      if (allAttrs.length > 0) {
-        const scoreParts = [];
-        const scoreArgs = [];
-        for (const a of pos) {
-          scoreParts.push("WHEN a.attribute = ? AND a.value = 'true' THEN 4 WHEN a.attribute = ? AND a.value = 'false' THEN -9");
-          scoreArgs.push(a, a);
-        }
-        for (const a of neg) {
-          scoreParts.push("WHEN a.attribute = ? AND a.value = 'false' THEN 3 WHEN a.attribute = ? AND a.value = 'true' THEN -9");
-          scoreArgs.push(a, a);
-        }
-        const attrPh = allAttrs.map(() => "?").join(",");
-        const catFilter = targetCat ? "a.category = ? AND e.category = ?" : "1=1";
-        const catArgs = targetCat ? [targetCat, targetCat] : [];
-        stmts.push({
-          sql: `SELECT e.entity_json,
-                       (SUM(CASE ${scoreParts.join(" ")} ELSE 0 END) * 1000 + e.popularity) AS rank_score
-                FROM kb_attribute_index a
-                INNER JOIN kb_entities e ON e.id = a.entity_id
-                WHERE ${catFilter} AND a.attribute IN (${attrPh})${exclusion("e.id")}
-                GROUP BY e.id
-                ORDER BY rank_score DESC, e.id
-                LIMIT ?`,
-          args: [...scoreArgs, ...catArgs, ...allAttrs, ...excluded, safeLimit - fallbackBudget],
-        });
+      if (evidence.length) {
+        stmts.push(rankedQuery({ remote: true, evidence, category: targetCat, excluded, limit: safeLimit }));
       }
-
       if (targetCat && fallbackBudget > 0) {
         stmts.push({
           sql: `SELECT entity_json FROM kb_entities WHERE category = ?${exclusion("id")} ORDER BY popularity DESC, id LIMIT ?`,
@@ -503,6 +527,7 @@ export class TursoKnowledgeSync {
 
       const outputs = await this.turso.executeBatch(stmts);
       const valid = [];
+      const changed = [];
       const seen = new Set();
       for (const out of outputs || []) {
         for (const row of out?.rows || []) {
@@ -510,21 +535,28 @@ export class TursoKnowledgeSync {
             const remote = JSON.parse(row.entity_json);
             if (!remote?.id || seen.has(remote.id)) continue;
             if (!validateStoredEntity(remote, targetCat).valid) continue;
-            const local = remote.id.startsWith("wd_") ? this.knowledgeBase.get?.(remote.id) : null;
+            const local = this.knowledgeBase.get?.(remote.id);
             const useLocal = local?.category === remote.category &&
               local.metadata?.trustLevel === "verified_external" &&
               ((local.metadata?.reviewedProfileRevision || 0) > (remote.metadata?.reviewedProfileRevision || 0) ||
-                Date.parse(local.metadata?.retrievedAt) > (Date.parse(remote.metadata?.retrievedAt) || 0));
+                (Date.parse(local.metadata?.retrievedAt) >= (Date.parse(remote.metadata?.retrievedAt) || 0) &&
+                  (local.metadata?.wikidataGraphVersion || 0) >= (remote.metadata?.wikidataGraphVersion || 0) &&
+                  !remote.metadata?.hasLearnedFacts && !remote.metadata?.reviewedProfileRevision));
             seen.add(remote.id);
-            valid.push(useLocal ? local : remote);
+            const preferred = useLocal ? local : remote;
+            const other = useLocal ? remote : local;
+            const merged = this._preserveLearning(preferred, other);
+            valid.push(merged);
+            if (!local || !this.knowledgeBase.storage?.database ||
+              (merged !== local && JSON.stringify(local) !== JSON.stringify(merged))) changed.push(merged);
           } catch {
             // Skip corrupt JSON
           }
         }
       }
 
-      if (valid.length > 0 && this.knowledgeBase?.storage?.saveMany) {
-        this.knowledgeBase.storage.saveMany(valid);
+      if (changed.length > 0 && this.knowledgeBase?.storage?.saveMany) {
+        this.knowledgeBase.storage.saveMany(changed);
       }
       if (this.turnQueryCache.size >= 80) {
         const oldest = this.turnQueryCache.keys().next().value;
@@ -563,7 +595,7 @@ export class TursoKnowledgeSync {
         try {
           const parsed = JSON.parse(row.entity_json);
           if (validateStoredEntity(parsed, targetCat).valid) {
-            found.push(parsed);
+            found.push(this._preserveLearning(parsed, this.knowledgeBase.get?.(parsed.id)));
           }
         } catch {
           // Ignore malformed row
@@ -699,12 +731,41 @@ export class TursoKnowledgeSync {
 
     try {
       await this.initRemote();
-      await this.turso.executeBatch(stmts);
+      for (let offset = 0; offset < stmts.length; offset += 250) {
+        await this.turso.executeBatch(stmts.slice(offset, offset + 250));
+      }
+      this.turnQueryCache.clear();
       this._recordOutcome(true);
       return true;
     } catch (error) {
       this._recordOutcome(false, error);
       return false;
+    }
+  }
+
+  // The recent-round cache is bounded. Recover older votes for this identity
+  // before applying a correction on a different serverless instance.
+  async hydrateTargetRounds(id, category, label = null) {
+    if (!this.enabled || !id || typeof this.turso.execute !== "function") return;
+    await this.initRemote();
+    let cursor = "";
+    for (;;) {
+      const { rows } = await this.turso.execute(
+        "SELECT * FROM kb_completed_games WHERE (target_entity_id = ? OR (target_entity_id IS NULL AND target_name = ?)) AND category = ? AND session_id > ? ORDER BY session_id LIMIT 64",
+        [id, label, category, cursor]
+      );
+      for (const row of rows) {
+        if (row.category !== category || (row.target_entity_id !== id && (row.target_entity_id || row.target_name !== label))) continue;
+        let history;
+        try { history = JSON.parse(row.history_json); } catch { continue; }
+        if (!Array.isArray(history)) continue;
+        this.knowledgeBase.recordCompletedGame({
+          sessionId: row.session_id, category, targetName: row.target_name, targetEntityId: row.target_entity_id,
+          won: Boolean(row.won), history, questionsAsked: row.questions_asked, wrongGuesses: row.wrong_guesses,
+        });
+      }
+      if (rows.length < 64 || rows.at(-1).session_id <= cursor) break;
+      cursor = rows.at(-1).session_id;
     }
   }
 
@@ -727,12 +788,13 @@ export class TursoKnowledgeSync {
         .trim()
         .toLowerCase()
         .replace(/^(a|an|the)\s+/i, "")
-        .replace(/[^a-z0-9]+/g, "_")
+        .normalize("NFKC")
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, "_")
         .replace(/^_+|_+$/g, "");
 
       if (targetKey) {
         stmts.push({
-          sql: `INSERT OR REPLACE INTO kb_completed_games (
+          sql: `INSERT OR IGNORE INTO kb_completed_games (
             session_id, category, target_name, target_key, target_entity_id,
             won, questions_asked, wrong_guesses, history_json, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -781,7 +843,7 @@ export class TursoKnowledgeSync {
     if (targetEntityId && this.knowledgeBase?.get) {
       const ent = this.knowledgeBase.get(targetEntityId);
       if (ent) {
-        stmts.push(...this._buildEntityUpsertStatements([ent], nowIso));
+        stmts.push(...this._buildEntityUpsertStatements([ent], nowIso, { includeIndexes: true }));
       }
     }
 
@@ -827,6 +889,7 @@ export class TursoKnowledgeSync {
     try {
       await this.initRemote();
       await this.turso.executeBatch(stmts);
+      this.turnQueryCache.clear();
       this._recordOutcome(true);
       return true;
     } catch (error) {

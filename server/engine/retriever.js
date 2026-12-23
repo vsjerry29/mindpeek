@@ -26,6 +26,7 @@ export class CandidateRetriever {
   retrieve({
     category = null,
     knownAttributes = {},
+    observed,
     excludeIds = [],
   } = {}) {
     const positiveAttrs = [];
@@ -41,6 +42,8 @@ export class CandidateRetriever {
 
     return this.knowledgeBase.queryCandidates({
       category,
+      observed, expanded: knownAttributes,
+      recoverOverlooked: true,
       positiveAttrs,
       negativeAttrs,
       excludeIds,

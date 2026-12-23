@@ -53,8 +53,8 @@ function computeSplitDistribution(
       answer: "NO",
       reliability,
     });
-    const py = c.probability * lYes;
-    const pn = c.probability * lNo;
+    const py = c.probability * lYes / (lYes + lNo);
+    const pn = c.probability - py;
     pYes += py;
     pNo += pn;
     yesWeights.push(py);
@@ -192,7 +192,8 @@ function estimateFollowupGain({
     }
   }
 
-  return bestGain;
+  // The conditional gain of a shortlist can only be realized on its mass.
+  return focusedMass * bestGain;
 }
 
 export function evaluateQuestionInformationGain(
@@ -224,16 +225,14 @@ export function evaluateQuestionInformationGain(
 
   let workingCandidates = candidates;
   if (customExtractor) {
-    workingCandidates = candidates.map((c) => ({
-      ...c,
-      entity: {
+    workingCandidates = candidates.map(c => {
+      const value = customExtractor(c.entity);
+      if (value === c.entity.attributes?.[attribute]) return c;
+      return { ...c, entity: {
         ...c.entity,
-        attributes: {
-          ...c.entity.attributes,
-          [attribute]: customExtractor(c.entity),
-        },
-      },
-    }));
+        attributes: { ...c.entity.attributes, [attribute]: value },
+      } };
+    });
   }
 
   let knownMass = 0;
@@ -243,6 +242,32 @@ export function evaluateQuestionInformationGain(
     }
   }
 
+  if (knownMass === 0) {
+    return { attribute, informationGain: 0, lookaheadGain: 0, expectedEntropy: currentEntropy,
+      knownMass, yesProb: 0.5, noProb: 0.5 };
+  }
+  // I(entity; answer) = H(answer) - E[H(answer | entity)]. No branch
+  // arrays are necessary until a question reaches the lookahead shortlist.
+  if (lookaheadDepth < 2 || customExtractor) {
+    const unknown = candidatePool.includeUnknownHypothesis ? candidatePool.unknownProbability : 0;
+    let yesProb = unknown * 0.5;
+    let conditional = unknown;
+    for (const { entity, probability } of workingCandidates) {
+      if (getTruthValue(entity, attribute) === "unknown") {
+        yesProb += probability * 0.5;
+        conditional += probability;
+        continue;
+      }
+      const y = getLikelihood({ entity, attribute, answer: "YES", reliability });
+      const n = getLikelihood({ entity, attribute, answer: "NO", reliability });
+      const p = y / (y + n);
+      yesProb += probability * p;
+      conditional -= probability * (p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
+    }
+    const gain = Math.max(0, entropy([yesProb, 1 - yesProb]) - conditional);
+    return { attribute, informationGain: gain, lookaheadGain: gain,
+      expectedEntropy: currentEntropy - gain, knownMass, yesProb, noProb: 1 - yesProb };
+  }
   const split = computeSplitDistribution(
     workingCandidates,
     candidatePool.unknownProbability,
@@ -251,11 +276,7 @@ export function evaluateQuestionInformationGain(
     reliability
   );
 
-  // Attenuate information gain if known coverage across plausible probability mass is tiny
-  // so sparse trivia tagged on 1-2 candidates does not hijack early filtering.
-  const rawGain = Math.max(0, currentEntropy - split.expectedEntropy);
-  const coverageTrust = knownMass <= 0 ? 0 : Math.min(1, Math.max(0.18, knownMass / 0.25));
-  const depth1Gain = rawGain * coverageTrust;
+  const depth1Gain = Math.max(0, currentEntropy - split.expectedEntropy);
   let lookaheadGain = depth1Gain;
 
   if (

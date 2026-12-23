@@ -55,7 +55,7 @@ export class Game {
       minCandidates: options.minCandidates ?? 30,
     });
 
-    const initialCandidates = deduplicateCandidates(
+    const initialCandidates = options.deferInitialCandidates ? [] : deduplicateCandidates(
       this.retriever.getInitialCandidates({ category: this.category })
     );
 
@@ -139,6 +139,7 @@ export class Game {
 
   refreshCandidates() {
     const retrieved = this.retriever.retrieve({
+      observed: this.knownAttributes,
       category: this.category,
       knownAttributes: this.expandedKnown,
       excludeIds: [...this.candidates.excludedIds],
@@ -288,6 +289,7 @@ export class Game {
 
     const informationGainMap = {};
     const lookaheadGainMap = {};
+    const populationGain = {};
     let maxGlobalCount = 0;
     if (this.questionMarginals && this.answers.length < 3) {
       for (const m of Object.values(this.questionMarginals)) {
@@ -296,7 +298,7 @@ export class Game {
       }
     }
     for (const res of informationRanking) {
-      let gain = res.informationGain;
+      const gain = res.informationGain;
       if (this.answers.length < 3 && maxGlobalCount >= 15 && this.questionMarginals?.[res.attribute]) {
         const m = this.questionMarginals[res.attribute];
         const total = Number(m.trueCount || 0) + Number(m.falseCount || 0);
@@ -305,7 +307,7 @@ export class Game {
           const hGlobal = -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
           const cov = Math.min(1, total / maxGlobalCount);
           const globalGain = hGlobal * (0.25 + 0.75 * cov);
-          gain = gain * 0.55 + globalGain * 0.45;
+          populationGain[res.attribute] = globalGain;
         }
       }
       informationGainMap[res.attribute] = gain;
@@ -347,6 +349,9 @@ export class Game {
       questionStats: this.questionStats,
     });
 
+    // Population balance is a tie-breaker, never evidence about this game's gain.
+    for (const item of ranking) item.score *= 1 + 0.15 * (populationGain[item.attribute] || 0);
+    ranking.sort((a, b) => b.score - a.score);
     const correction = this.getSelfCorrectionState();
     if (correction.pivotBranch && correction.cooledClusters.length > 0) {
       const cooled = new Set(correction.cooledClusters);
@@ -419,8 +424,7 @@ export class Game {
     }));
   }
 
-  getState() {
-    const decision = this.getGuessDecision();
+  getState(decision = this.getGuessDecision()) {
     return {
       category: this.category,
       questionsAsked: this.answers.length,

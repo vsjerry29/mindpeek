@@ -63,9 +63,20 @@ function createInMemoryRemoteTursoMock() {
             r.map((v) => (v === null ? { type: "null" } : { type: "text", value: String(v) }))
           );
           results.push({ type: "ok", response: { type: "execute", result: { cols, rows } } });
-        } else if (sql.startsWith("INSERT OR REPLACE INTO kb_completed_games")) {
-          kbGames.set(args[0], args);
+        } else if (sql.startsWith("INSERT OR IGNORE INTO kb_completed_games")) {
+          if (!kbGames.has(args[0])) kbGames.set(args[0], args);
           results.push({ type: "ok", response: { type: "execute", result: { cols: [], rows: [] } } });
+        } else if (sql.startsWith("SELECT g.*, e.entity_json")) {
+          const cols = [
+            "session_id", "category", "target_name", "target_key", "target_entity_id", "won",
+            "questions_asked", "wrong_guesses", "history_json", "created_at", "entity_json",
+          ].map(name => ({ name }));
+          const rows = [...kbGames.values()].reverse().slice(0, args[0]).map(round =>
+            [...round, kbEntities.get(round[4])?.entity_json].map(value =>
+              value == null ? { type: "null" } : { type: "text", value: String(value) }
+            )
+          );
+          results.push({ type: "ok", response: { type: "execute", result: { cols, rows } } });
         } else if (sql.startsWith("INSERT OR REPLACE INTO kb_learning_state")) {
           kbLearningState.set(args[0], { state_key: args[0], payload_json: args[1], updated_at: args[2] });
           results.push({ type: "ok", response: { type: "execute", result: { cols: [], rows: [] } } });
@@ -396,7 +407,7 @@ test("2. Discovery cache, compact prompt deduplication, and ExternalRetriever an
     assert.equal(firstFetch.length, 0);
     // Clear external cooldown window & recover network -> empty 429 result was NOT cached for 30m
     failExternal = false;
-    ret.externalCooldownUntil = 0;
+    ret.cooldownUntilByOrigin.clear();
     const recoveredFetch = await ret.searchAndRetrieve({ queries: ["Metronome"], category: "objects", knowledgeBase: kb });
     assert.equal(recoveredFetch.length, 1);
     assert.equal(recoveredFetch[0].attributes.keeps_time, true);

@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CandidatePool } from "../engine/candidates.js";
 import { Guesser } from "../engine/guesser.js";
+import { buildSessionEvidenceState } from "../engine/evidenceState.js";
+import { readSourceEvidence } from "../engine/openWorldEvidence.js";
 import { getQuestionText } from "../engine/questionGraph.js";
 import { evaluateQuestionQualityGate } from "../engine/questionQualityGate.js";
 import { resolveCanonicalQuestion } from "../engine/questionRegistry.js";
@@ -13,6 +15,159 @@ import { KnowledgeBase } from "../knowledge/importer.js";
 import { installReviewedProfiles } from "../knowledge/reviewedProfiles.js";
 import { refreshImportedTraits } from "../knowledge/traitEvidence.js";
 import { TursoKnowledgeSync } from "../services/tursoKnowledgeSync.js";
+import { HybridEngine } from "../services/hybridEngine.js";
+
+const bathysphereClues = [
+  ["physical_object", "Is it something you can touch?", "YES"],
+  ["kitchen_item", "Is it used in a kitchen?", "NO"],
+  ["steel_cable", "Does it use a steel cable?", "YES"],
+  ["quartz_windows", "Does it have quartz windows?", "YES"],
+  ["two_occupants", "Can it carry two people?", "YES"],
+  ["diving_chamber", "Is it a diving chamber?", "YES"],
+  ["self_propelled", "Can it propel itself?", "NO"],
+  ["handheld", "Can you hold it in one hand?", "NO"],
+].map(([attribute, question, answer]) => ({ attribute, question, answer }));
+
+test("novel spoken clues retrieve and support a held-out object without a model or catalog entry", async () => {
+  const kb = new KnowledgeBase(":memory:");
+  const requests = [];
+  const articleLookups = [];
+  const retriever = new ExternalKnowledgeRetriever({
+    fetchFn: async url => {
+      const params = new URL(url).searchParams;
+      const title = params.get("titles");
+      if (title) {
+        articleLookups.push(title);
+        return { ok: true, json: async () => ({ query: { pages: [{
+          title, extract: "It was lowered on a steel cable. It could carry two people.",
+        }] } }) };
+      }
+      const search = params.get("gsrsearch") || "";
+      requests.push(search);
+      const pages = search.includes("quartz windows") && search.includes("steel cable") ? [{
+        pageid: 17,
+        title: "Bathysphere",
+        description: "Spherical deep-sea diving chamber and scientific device",
+        extract: "The crew conducted dives for underwater research.",
+      }] : [];
+      const snippets = pages.length ? [{
+        pageid: 17,
+        snippet: 'It had <span class="searchmatch">quartz windows</span>.',
+      }] : [];
+      return { ok: true, json: async () => ({ query: { pages, search: snippets } }) };
+    },
+  });
+  const engine = new HybridEngine({
+    knowledgeBase: kb, proposeFn: null, enableWikimediaDiscovery: true, externalRetriever: retriever,
+  });
+  try {
+    assert.equal(kb.searchAlias("Bathysphere", 1).length, 0);
+    const turn = await engine.nextTurn({
+      category: "objects", answers: bathysphereClues,
+      rejectedGuesses: [], maxQuestions: 80, aiCallsUsed: 0, engineState: {},
+    });
+    assert.ok(requests.some(query => query.includes("quartz windows") &&
+      query.includes("steel cable") && !query.includes("propel")));
+    assert.equal(turn.diagnostics.discovery.addedCount, 1);
+    assert.deepEqual(articleLookups, ["Bathysphere"]);
+    assert.equal(turn.type, "guess", JSON.stringify({
+      decision: turn.diagnostics.guessDecision, top: turn.diagnostics.leadingCandidates.slice(0, 2),
+    }));
+    assert.equal(turn.guess, "Bathysphere");
+    const saved = kb.searchAlias("Bathysphere", 1)[0];
+    assert.equal(saved.label, "Bathysphere");
+    assert.equal(saved.attributes.steel_cable, undefined, "Round-specific inference must stay out of shared facts");
+  } finally {
+    kb.close();
+  }
+});
+
+test("retrieved prose supports unseen predicates and prevents unquoted claims from becoming facts", () => {
+  const { history } = buildSessionEvidenceState({ category: "objects", answers: bathysphereClues });
+  const entity = {
+    attributes: { physical_object: true },
+    metadata: { evidenceText: "The spherical device was lowered on a steel cable. It had windows made of fused quartz." },
+  };
+  const grounded = readSourceEvidence(entity, history, [
+    { attribute: "quartz_windows", value: true, quote: "It had windows made of fused quartz." },
+    { attribute: "self_propelled", value: true, quote: "It could travel on its own with a motor." },
+  ]);
+  assert.equal(grounded.attributes.steel_cable, true);
+  assert.equal(grounded.attributes.quartz_windows, true);
+  assert.equal(grounded.attributes.self_propelled, undefined);
+  assert.equal(grounded.attributes.handheld, undefined);
+  assert.deepEqual(entity.attributes, { physical_object: true });
+});
+
+test("a Wikipedia cooldown leaves exact-title Wikidata verification available", async () => {
+  const requests = [];
+  const result = data => ({ ok: true, json: async () => data });
+  const retriever = new ExternalKnowledgeRetriever({
+    fetchFn: async url => {
+      const request = new URL(url);
+      requests.push(request.hostname);
+      if (request.hostname === "en.wikipedia.org") return { ok: false, status: 429 };
+      if (request.searchParams.get("action") === "wbsearchentities") {
+        return result({ search: [{ id: "Q2185131" }] });
+      }
+      return result({ entities: { Q2185131: {
+        id: "Q2185131",
+        labels: { en: { value: "Bathysphere" } },
+        descriptions: { en: { value: "spherical deep-sea diving chamber and scientific device" } },
+        sitelinks: { enwiki: { title: "Bathysphere" } },
+        claims: {},
+      } } });
+    },
+  });
+  const hits = await retriever.searchAndRetrieve({
+    category: "objects", queries: ["Bathysphere"], lookupTitles: ["Bathysphere"],
+  });
+  assert.deepEqual(hits.map(hit => hit.label), ["Bathysphere"]);
+  assert.equal(retriever.isCoolingDown(), true);
+  assert.equal(retriever.isCoolingDown("https://www.wikidata.org"), false);
+  assert.deepEqual(requests, ["en.wikipedia.org", "www.wikidata.org", "www.wikidata.org"]);
+});
+
+test("the planner can distinguish two retrieved candidates with an unseen question", async () => {
+  const kb = new KnowledgeBase(":memory:");
+  const description = "Spherical deep-sea diving chamber and scientific device lowered on a steel cable.";
+  const pages = [
+    { title: "Bathysphere", description, extract: "It had quartz windows and could carry two people." },
+    { title: "Benthoscope", description, extract: "It had quartz windows and carried one observer." },
+  ];
+  const externalRetriever = new ExternalKnowledgeRetriever({
+    fetchFn: async () => ({ ok: true, json: async () => ({ query: { pages } }) }),
+  });
+  const engine = new HybridEngine({
+    knowledgeBase: kb, externalRetriever,
+    proposeFn: async ({ sourceCandidates }) => {
+      assert.equal(sourceCandidates.length, 2);
+      assert.ok(sourceCandidates.some(({ label, text }) => label === "Bathysphere" && text.includes("carry two")));
+      return {
+        provider: "mock:planner", searchQueries: [], candidates: [],
+        candidateQuestions: [{
+          question: "Can it carry two people?",
+          attributeHint: "two_occupants",
+          entityAnswers: { Bathysphere: true, Benthoscope: false },
+        }],
+      };
+    },
+  });
+  const session = {
+    category: "objects", maxQuestions: 80, rejectedGuesses: [], aiCallsUsed: 0, engineState: {},
+    answers: [...bathysphereClues.filter(clue => clue.attribute !== "two_occupants"),
+      { attribute: "wooden", question: "Is it often made of wood?", answer: "NO" }],
+  };
+  try {
+    const turn = await engine.nextTurn(session);
+    assert.equal(turn.type, "question");
+    assert.equal(turn.question, "Can it carry two people?");
+    assert.equal(turn.diagnostics.selectedQuestion.source, "llm_hybrid_v3");
+    assert.equal(turn.engineState.discoveredEntities.length, 2);
+  } finally {
+    kb.close();
+  }
+});
 
 test("established domains admit relevant questions and suppress unrelated ones", () => {
   const check = (attribute, category, knownAttributes, question = getQuestionText(attribute, category)) =>

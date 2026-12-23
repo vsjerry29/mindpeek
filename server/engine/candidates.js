@@ -12,7 +12,8 @@ function normalizeEntityKey(name) {
     .trim()
     .toLowerCase()
     .replace(/^(a|an|the)\s+/i, "")
-    .replace(/[^a-z0-9]/g, "");
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 }
 
 function getAllCanonicalKeys(entity) {
@@ -309,7 +310,7 @@ export class CandidatePool {
       return;
     }
 
-    const uncontradictedCount = candidates.filter((c) => c.contradictions === 0).length;
+    const uncontradictedCount = candidates.filter((c) => c.strongContradictions === 0).length;
     const poolBaselineFactor = Math.log(Math.max(1, candidates.length / 22)) * 0.35;
     const activeFactor = Math.log(Math.max(1, uncontradictedCount / 22)) * 0.65;
     this.unknownLogWeight =

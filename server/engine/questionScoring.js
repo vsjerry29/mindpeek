@@ -25,9 +25,9 @@ function calculateCoverage(candidatePool, attribute) {
   let known = 0;
   for (const candidate of candidates) {
     const val = getTruthValue(candidate.entity, attribute);
-    if (val === true || val === false) known++;
+    if (val === true || val === false) known += candidate.probability;
   }
-  return known / candidates.length;
+  return clamp(known);
 }
 
 function calculateBalance(candidatePool, attribute) {
@@ -349,32 +349,17 @@ export function scoreQuestion({
       ? entityBlended * modeWeights.entity + effectiveConceptGain * modeWeights.concept
       : entityBlended;
 
-  const hasRealDiscrimination =
-    blendedGain >= 0.015 || effectiveConceptGain >= 0.08 || pairSplit > 0 || disagreement > 0.08;
-  const gainComponent =
-    blendedGain >= 0.015
-      ? clamp(blendedGain, 0, 1.8)
-      : hasRealDiscrimination
-        ? Math.max(blendedGain, coverage * 0.015)
-        : 0;
-
-  // When Concept Mode explores open-world concepts absent from the current small entity pool,
-  // prevent missing-candidate zeros from hiding critical category-level splits.
-  const openWorldFloor =
-    reasoningMode === "concept" && effectiveConceptGain >= 0.18 ? 0.62 : 0;
-  const effCoverage = Math.max(coverage, openWorldFloor);
-  const effBalance = Math.max(balance, openWorldFloor);
-  const effDisagreement = Math.max(disagreement, openWorldFloor);
-  const effRelevance = Math.max(relevance, openWorldFloor);
-
+  // Keep the concept model separate from actual coverage and leader balance.
+  // A missing trait provides no entity evidence even when a concept split exists.
+  const gainComponent = clamp(blendedGain, 0, 1.8);
   const finalScore =
     gainComponent *
     clamp(reliability) *
-    (0.3 + 0.7 * effCoverage) *
-    (0.35 + 0.65 * effBalance) *
-    (0.35 + 0.65 * effDisagreement) *
+    (0.3 + 0.7 * coverage) *
+    (0.35 + 0.65 * balance) *
+    (0.35 + 0.65 * disagreement) *
     (1 + 0.25 * pairSplit) *
-    (0.35 + 0.65 * effRelevance) *
+    (0.35 + 0.65 * relevance) *
     (0.65 + 0.35 * priority) *
     (0.6 + 0.4 * answerability) *
     topic *

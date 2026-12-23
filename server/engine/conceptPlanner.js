@@ -1,5 +1,5 @@
 import { entropy } from "./entropy.js";
-import { getCategoryDimensions, getQuestionDefinition, propagateImplications } from "./questionGraph.js";
+import { getCategoryDimensions, propagateImplications } from "./questionGraph.js";
 
 /**
  * Open-world conceptual hypothesis partitions per category.
@@ -497,18 +497,11 @@ export function getUnresolvedSemanticDimensions(category = "anything", knownAttr
 /**
  * Measures Shannon information gain of asking `attribute` over the current conceptual hypothesis distribution.
  */
-export function evaluateConceptQuestionGain(attribute, conceptState, category = "anything") {
+export function evaluateConceptQuestionGain(attribute, conceptState) {
   const concepts = conceptState?.allConcepts || [];
   if (concepts.length <= 1) return 0;
 
   const currentH = entropy(concepts.map((c) => c.probability));
-  const def = getQuestionDefinition(attribute, category);
-
-  // Skip geography splits for concept-level IG unless it directly shapes category concepts
-  if (def.topic === "geography") {
-    return 0.04;
-  }
-
   let pYes = 0;
   let pNo = 0;
   const yesVec = [];

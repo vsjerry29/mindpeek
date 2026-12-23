@@ -879,13 +879,10 @@ export const SEED_ENTITIES = [
   },
 ];
 
-export function seedKnowledgeBase(knowledgeBase) {
+export function seedKnowledgeBase(knowledgeBase, { fillMissing = false } = {}) {
   if (!knowledgeBase) return 0;
-  if (knowledgeBase.getEntityCount() >= SEED_ENTITIES.length) {
-    return 0;
-  }
-  const existingIds = new Set(knowledgeBase.getEntityIds(5000));
-  const missing = SEED_ENTITIES.filter((e) => !existingIds.has(e.id));
+  if (!fillMissing && knowledgeBase.getEntityCount() >= SEED_ENTITIES.length) return 0;
+  const missing = SEED_ENTITIES.filter(e => !knowledgeBase.get(e.id));
   if (missing.length > 0) {
     knowledgeBase.addMany(missing);
   }

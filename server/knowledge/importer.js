@@ -1,6 +1,7 @@
-import { createEntity } from "./schema.js";
+import { createEntity, TRUST_LEVELS } from "./schema.js";
 import { normalizeEntity } from "./normalizer.js";
 import { KnowledgeStorage } from "./storage.js";
+import { mergeEntityRecords } from "./externalRetriever.js";
 
 export class KnowledgeBase {
   constructor(databasePath = ":memory:", options = {}) {
@@ -19,6 +20,14 @@ export class KnowledgeBase {
     const normalized = entities.map((raw) => normalizeEntity(createEntity(raw)));
     this.storage.saveMany(normalized);
     return normalized;
+  }
+
+  ingestVerifiedEntities(entities = []) {
+    const batch = entities.filter(entity => entity.metadata?.trustLevel === TRUST_LEVELS.VERIFIED_EXTERNAL &&
+        !entity.metadata?.provisionalAttributeKeys?.length &&
+        !entity.metadata?.sources?.some?.(source => source?.name === "llm_discovery"))
+      .map(entity => mergeEntityRecords(this.get(entity.id), entity));
+    return this.addMany(batch);
   }
 
   get(id, options = {}) {

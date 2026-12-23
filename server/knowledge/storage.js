@@ -1,8 +1,10 @@
+import { retrievalEvidence, rankedQuery } from "./retrieval.js";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { normalizeAnswer } from "../engine/probability.js";
 import { LearningStore } from "./learningStore.js";
-import { normalizeKey } from "./normalizer.js";
+import { normalizeKey, lookupKey } from "./normalizer.js";
 import { refreshImportedTraits } from "./traitEvidence.js";
 import {
   inferCategoryFromEntity,
@@ -23,7 +25,8 @@ function normalizeClaimKey(text) {
     .trim()
     .toLowerCase()
     .replace(/^(a|an|the)\s+/i, "")
-    .replace(/[^a-z0-9]+/g, "_")
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "_")
     .replace(/^_+|_+$/g, "");
 }
 
@@ -90,6 +93,7 @@ export class KnowledgeStorage {
         PRIMARY KEY (attribute, value, entity_id)
       );
 
+      CREATE INDEX IF NOT EXISTS idx_attribute_entity ON attribute_index (entity_id);
       CREATE INDEX IF NOT EXISTS idx_attribute_lookup
       ON attribute_index (attribute, value);
 
@@ -108,6 +112,8 @@ export class KnowledgeStorage {
         PRIMARY KEY (alias, entity_id)
       );
 
+      CREATE INDEX IF NOT EXISTS idx_alias_entity ON alias_index (entity_id);
+      CREATE INDEX IF NOT EXISTS idx_type_entity ON type_index (entity_id);
       CREATE INDEX IF NOT EXISTS idx_alias_lookup
       ON alias_index (alias);
 
@@ -142,6 +148,9 @@ export class KnowledgeStorage {
 
       CREATE INDEX IF NOT EXISTS idx_completed_games_target
       ON completed_games (target_key);
+
+      CREATE INDEX IF NOT EXISTS idx_completed_by_identity
+      ON completed_games (category, target_key, target_entity_id);
 
       CREATE TABLE IF NOT EXISTS provisional_claims (
         claim_key TEXT PRIMARY KEY,
@@ -179,6 +188,8 @@ export class KnowledgeStorage {
 
     this.migrateExistingSchema();
     this.prepareStatements();
+    this.profileCache = new Map();
+    this.readVersion = this.database.prepare("SELECT total_changes() AS changes, (SELECT data_version FROM pragma_data_version) AS version");
     this.learning = new LearningStore(this.database);
     if (autoMigrate) {
       this.lastMigrationSummary = runKnowledgeStorageMigrations(this, { backup: true });
@@ -326,7 +337,7 @@ export class KnowledgeStorage {
     `);
 
     this.insertCompletedGameStmt = this.database.prepare(`
-      INSERT OR REPLACE INTO completed_games (
+      INSERT OR IGNORE INTO completed_games (
         session_id,
         category,
         target_name,
@@ -359,6 +370,8 @@ export class KnowledgeStorage {
         updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(claim_key) DO UPDATE SET
+        attribute_value = excluded.attribute_value,
+        question_text = excluded.question_text,
         positive_votes = excluded.positive_votes,
         negative_votes = excluded.negative_votes,
         sessions_json = excluded.sessions_json,
@@ -467,6 +480,7 @@ export class KnowledgeStorage {
       this.insertType.run(type, entity.id);
     }
 
+    this.indexNames(entity);
     for (const alias of entity.aliases || []) {
       const normalizedAlias = String(alias).toLowerCase().trim();
       if (normalizedAlias) {
@@ -557,6 +571,13 @@ export class KnowledgeStorage {
       .map((row) => row.entity_id);
   }
 
+  indexNames(entity) {
+    for (const name of [entity.label, ...(entity.aliases || [])]) {
+      const key = lookupKey(name);
+      if (key) this.insertAlias.run(key, entity.id);
+    }
+  }
+
   searchAlias(alias, limit = 25, { category = null, includeInvalid = false } = {}) {
     const q = String(alias || "").toLowerCase().trim();
     if (!q) return [];
@@ -570,6 +591,14 @@ export class KnowledgeStorage {
       query: q,
     });
     if (exact.length > 0) return exact;
+    const key = lookupKey(q);
+    if (key) {
+      const folded = this.database.prepare(
+        "SELECT e.* FROM alias_index a JOIN entities e ON e.id=a.entity_id WHERE a.alias=? ORDER BY e.popularity DESC LIMIT ?"
+      ).all(key, fetchLimit);
+      const matches = this._filterValidEntities(folded, { category, limit: safeLimit, includeInvalid });
+      if (matches.length) return matches;
+    }
     const prefixRows = this.searchPrefixStatement.all(`%${q}%`, `%${q}%`, fetchLimit);
     return this._filterValidEntities(prefixRows, {
       category,
@@ -580,7 +609,9 @@ export class KnowledgeStorage {
   }
 
   queryCandidates({
+    recoverOverlooked = false,
     category = null,
+    observed, expanded,
     positiveAttrs = [],
     negativeAttrs = [],
     excludeIds = [],
@@ -590,65 +621,62 @@ export class KnowledgeStorage {
     const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
     const targetCat = category && category !== "anything" ? category : null;
     const excludeSet = new Set(excludeIds);
-    const scoreById = new Map();
-
-    const bump = (id, delta) => {
-      if (excludeSet.has(id)) return;
-      scoreById.set(id, (scoreById.get(id) || 0) + delta);
-    };
-
-    const allFilterAttrs = [...new Set([...(positiveAttrs || []), ...(negativeAttrs || [])])];
-    if (allFilterAttrs.length > 0) {
-      const catClause = targetCat ? "e.category = ?" : "1=1";
-      const posSet = new Set(positiveAttrs || []);
-      const negSet = new Set(negativeAttrs || []);
-      const placeholders = allFilterAttrs.map(() => "?").join(",");
-      const sql = `
-        SELECT a.entity_id, a.attribute, a.value, e.popularity
-        FROM attribute_index a
-        INNER JOIN entities e ON e.id = a.entity_id
-        WHERE ${catClause}
-          AND a.attribute IN (${placeholders})
-      `;
-      const params = targetCat ? [targetCat, ...allFilterAttrs] : [...allFilterAttrs];
-      const rows = this.database.prepare(sql).all(...params);
-      for (const row of rows) {
-        if (excludeSet.has(row.entity_id)) continue;
-        let delta = 0;
-        if (posSet.has(row.attribute)) {
-          delta = row.value === "true" ? 4 : -9;
-        } else if (negSet.has(row.attribute)) {
-          delta = row.value === "false" ? 3 : -9;
-        }
-        if (delta !== 0) {
-          bump(row.entity_id, delta * 1000 + Number(row.popularity || 0) * 0.1);
-        }
+    const evidence = retrievalEvidence(positiveAttrs, negativeAttrs, observed, expanded);
+    if (evidence.length) {
+      const { sql, args } = rankedQuery({
+        evidence, category: targetCat, excluded: [...excludeSet], limit: -1,
+      });
+      // Cache only validated read models. Detect writes by this connection
+      // and other processes independently, including migrations and sync.
+      const { changes, version } = this.readVersion.get();
+      if (changes !== this.lastChanges || version !== this.lastVersion) {
+        this.profileCache.clear();
+        this.lastChanges = changes;
+        this.lastVersion = version;
       }
+      const ranked = [];
+      const seen = new Set();
+      const statement = this.database.prepare(sql);
+      let rows = statement.iterate(...args);
+      let extra = 0;
+      // Retain the full normal shortlist. Once it overflows, also consider
+      // the best supported alternatives under a single mistaken answer.
+      // Recovery only nominates candidates. Replay still scores every clue.
+      if (recoverOverlooked && evidence.length >= 4) {
+        const all = Array.from(rows);
+        const reserve = all.slice(safeLimit).filter(row => row.recovery_score != null &&
+          row.recovery_score > all[safeLimit - 1].rank_score)
+          .sort((a, b) => b.recovery_score - a.recovery_score || b.rank_score - a.rank_score)
+          .slice(0, Math.ceil(safeLimit / 10));
+        rows = [...all.slice(0, safeLimit), ...reserve, ...all.slice(safeLimit)];
+        extra = reserve.length;
+      }
+      for (const { id } of rows) {
+        const cacheKey = (targetCat || "*") + ":" + id;
+        let entity = !includeInvalid && this.profileCache.get(cacheKey);
+        if (!entity) {
+          entity = this.getEntity(id, { category: targetCat, includeInvalid });
+          if (entity && !includeInvalid) {
+            if (this.profileCache.size >= 2000) this.profileCache.delete(this.profileCache.keys().next().value);
+            this.profileCache.set(cacheKey, entity);
+          }
+        }
+        if (!entity) continue;
+        const key = entity.category + "::" + normalizeKey(entity.label);
+        if (!includeInvalid && seen.has(key)) continue;
+        seen.add(key);
+        ranked.push(structuredClone(entity));
+        if (ranked.length >= safeLimit + extra) break;
+      }
+      return ranked;
     }
-
-    const rankedIds = [...scoreById.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, safeLimit * 2)
-      .map(([id]) => id);
 
     const out = [];
     const seenIds = new Set();
     const seenCanonical = new Set();
 
-    for (const id of rankedIds) {
-      const ent = this.getEntity(id, { category: targetCat, includeInvalid });
-      if (!ent || excludeSet.has(ent.id)) continue;
-      if (targetCat && ent.category !== targetCat) continue;
-      const canonKey = `${ent.category || "anything"}::${normalizeKey(ent.label)}`;
-      if (!includeInvalid && seenCanonical.has(canonKey)) continue;
-      out.push(ent);
-      seenIds.add(ent.id);
-      seenCanonical.add(canonKey);
-      if (out.length >= safeLimit) return out;
-    }
-
     // For broad/diverse "anything" round start, fetch balanced high-popularity slices across categories
-    if (!targetCat && allFilterAttrs.length === 0) {
+    if (!targetCat) {
       const cats = ["characters", "movies", "animals", "objects", "places", "brands", "food", "anything"];
       const perCat = Math.max(12, Math.ceil(safeLimit / cats.length));
       for (const c of cats) {
@@ -776,7 +804,19 @@ export class KnowledgeStorage {
     }));
   }
 
-  recordCompletedGame({
+  recordCompletedGame(round) {
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this._applyCompletedRound(round);
+      this.database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  _applyCompletedRound({
     sessionId,
     category,
     targetName,
@@ -789,9 +829,10 @@ export class KnowledgeStorage {
     const cleanTarget = String(targetName || "").trim();
     if (!cleanTarget) return null;
     const targetKey = normalizeClaimKey(cleanTarget);
+    if (!targetKey) return null;
     const nowIso = new Date().toISOString();
 
-    this.insertCompletedGameStmt.run(
+    const inserted = this.insertCompletedGameStmt.run(
       sessionId || `game_${Date.now()}`,
       category || "anything",
       cleanTarget,
@@ -803,15 +844,35 @@ export class KnowledgeStorage {
       JSON.stringify(history || []),
       nowIso
     );
+    if (inserted.changes === 0) return { targetKey, targetEntityId, promotedAttributes: [], duplicate: true };
 
     const promotedAttributes = [];
+    const entity = targetEntityId ? this.getEntity(targetEntityId) : null;
+    const observations = new Map();
     for (const item of history || []) {
-      const answer = item.answer;
-      if (answer !== "Yes" && answer !== "No") continue;
-      const attr = item.attribute || normalizeClaimKey(item.question);
-      if (!attr || attr.length > 80) continue;
+      const attr = item?.attribute || normalizeClaimKey(item?.question);
+      if (!attr || !/^[a-z0-9_]{1,80}$/i.test(attr) ||
+          /^(?:dyn_\d+|q_\d+|constructor$|prototype$|__proto__$)/i.test(attr)) continue;
+      const answer = normalizeAnswer(item.answer);
+      if (observations.has(attr)) {
+        if (observations.get(attr).answer !== answer) observations.get(attr).answer = "UNKNOWN";
+        continue;
+      }
+      observations.set(attr, { item, answer });
+    }
+    let changed = false;
+    for (const [attr, { item, answer }] of observations) {
+      const trusted = entity?.attributes?.[attr];
+      const strong = answer === "YES" || answer === "NO";
+      const conflict = strong && typeof trusted === "boolean" &&
+        !entity?.metadata?.learnedAttributeKeys?.includes(attr) && trusted !== (answer === "YES");
+      this.learning.recordQuestionOutcome({
+        attribute: attr, category, answer, hadContradiction: conflict,
+        informationGain: answer === "UNKNOWN" ? 0 : Number(item.informationGain || 0),
+      });
+      if (answer === "UNKNOWN") continue;
 
-      const claimKey = `${targetKey}::${attr}`;
+      const claimKey = `v2::${category || "anything"}::${targetEntityId || targetKey}::${attr}`;
       const existing = this.getClaimStmt.get(claimKey);
       const sessions = existing ? JSON.parse(existing.sessions_json) : [];
       if (sessionId && sessions.includes(sessionId)) {
@@ -819,18 +880,28 @@ export class KnowledgeStorage {
       }
 
       if (sessionId) sessions.push(sessionId);
-      const posVotes = Number(existing?.positive_votes || 0) + (answer === "Yes" ? 1 : 0);
-      const negVotes = Number(existing?.negative_votes || 0) + (answer === "No" ? 1 : 0);
-      const netSupport = Math.abs(posVotes - negVotes);
-      const distinctSessions = sessions.length;
+      // Tentative answers supply partial evidence, never a full vote.
+      const weight = strong ? 1 : 0.5;
+      const posVotes = Number(existing?.positive_votes || 0) + (answer.endsWith("YES") ? weight : 0);
+      const negVotes = Number(existing?.negative_votes || 0) + (answer.endsWith("NO") ? weight : 0);
+      // A newly resolved public identity can corroborate older anonymous
+      // observations. Keep their counters separate to avoid replaying votes.
+      const prior = entity && targetEntityId !== targetKey && entity.label === cleanTarget
+        ? this.getClaimStmt.get("v2::" + (category || "anything") + "::" + targetKey + "::" + attr)
+        : null;
+      const positive = posVotes + Number(prior?.positive_votes || 0);
+      const negative = negVotes + Number(prior?.negative_votes || 0);
+      const netSupport = Math.abs(positive - negative);
+      const distinctSessions = new Set([...sessions, ...JSON.parse(prior?.sessions_json || "[]")]).size;
 
       // Require >= 2 independent sessions with clear net consensus before marking claim corroborated
-      const canCorroborateClaim = distinctSessions >= 2 && netSupport >= 2;
+      const majority = Math.max(positive, negative) / (positive + negative);
+      const canCorroborateClaim = distinctSessions >= 2 && netSupport >= 2 && majority >= 0.75;
       const canModifyEntityAttribute =
-        Boolean(targetEntityId) &&
+        canCorroborateClaim && Boolean(targetEntityId) &&
         ((won && distinctSessions >= 2 && netSupport >= 2) ||
           (distinctSessions >= 3 && netSupport >= 3));
-      const consensusBool = posVotes > negVotes;
+      const consensusBool = positive > negative;
 
       this.upsertClaimStmt.run(
         claimKey,
@@ -843,32 +914,52 @@ export class KnowledgeStorage {
         posVotes,
         negVotes,
         JSON.stringify(sessions.slice(-25)),
-        canCorroborateClaim ? 1 : Number(existing?.promoted || 0),
+        canCorroborateClaim ? 1 : 0,
         nowIso
       );
 
-      if (canModifyEntityAttribute) {
-        const entity = this.getEntity(targetEntityId);
+      // Withdraw a disputed crowd assertion without modifying any sourced fact.
+      if (entity?.metadata?.learnedAttributeKeys?.includes(attr) &&
+          (!canCorroborateClaim || entity.attributes[attr] !== consensusBool)) {
+        delete entity.attributes[attr];
+        delete entity.metadata.attributeReliability?.[attr];
+        delete entity.metadata.learnedQuestions?.[attr];
+        entity.metadata.learnedAttributeKeys = entity.metadata.learnedAttributeKeys.filter(key => key !== attr);
+        changed = true;
+      }
+      if (canModifyEntityAttribute && (posVotes === negVotes ? false : (posVotes > negVotes) === consensusBool)) {
         if (entity && item.attribute) {
           const existingVal = entity.attributes?.[item.attribute];
           const isCuratedTrust =
             entity.metadata?.trustLevel === "trusted" ||
             entity.metadata?.trustLevel === "verified_external";
+          const previouslyLearned = entity.metadata?.learnedAttributeKeys?.includes(item.attribute);
           // Never overwrite an established curated boolean attribute on weak/unverified crowd noise
-          if (typeof existingVal !== "boolean" || existingVal === consensusBool || (!isCuratedTrust && netSupport >= 4)) {
+          if (typeof existingVal !== "boolean" || (existingVal === consensusBool && previouslyLearned) ||
+              ((!isCuratedTrust || previouslyLearned) && netSupport >= 4)) {
             entity.attributes[item.attribute] = consensusBool;
             // Preserve existing trust level; unverified player claims never self-upgrade to verified_external
             entity.metadata = {
               ...entity.metadata,
               trustLevel: entity.metadata?.trustLevel || "provisional",
               hasLearnedFacts: true,
+              ...(typeof existingVal !== "boolean" || previouslyLearned ? {
+                learnedAttributeKeys: [...new Set([...(entity.metadata?.learnedAttributeKeys || []), item.attribute])],
+                attributeReliability: {
+                  ...entity.metadata?.attributeReliability,
+                  [item.attribute]: Math.min(0.9, (2 + Math.max(positive, negative)) / (4 + positive + negative)),
+                },
+              } : {}),
+              ...(typeof item.question === "string" && item.question.endsWith("?") && item.question.length <= 160 ? {
+                learnedQuestions: { ...entity.metadata?.learnedQuestions, [item.attribute]: item.question },
+              } : {}),
             };
-            this.saveEntity(entity);
             promotedAttributes.push({ attribute: item.attribute, value: consensusBool });
           }
         }
       }
     }
+    if (entity && (changed || promotedAttributes.length)) this.writeEntity(entity);
 
     return {
       targetKey,
@@ -904,6 +995,8 @@ export class KnowledgeStorage {
     try {
       for (const row of remoteRows) {
         if (!row?.claim_key || !row?.entity_key || !row?.attribute) continue;
+        // V2 claims are projections of completed rounds, never last-writer-wins counters.
+        if (row.claim_key.startsWith("v2::")) continue;
         const existing = this.getClaimStmt.get(row.claim_key);
         const remoteSessions = Array.isArray(row.sessions_json)
           ? row.sessions_json

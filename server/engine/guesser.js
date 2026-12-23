@@ -342,22 +342,33 @@ export class Guesser {
     // verified candidate explains several distinct, confirmed clues.
     const strongRelativeLead = metrics.rawPosterior >= 0.18 && top.strongSupportingClues >= 5 &&
       (!ranked[1] || ranked[1].probability < top.probability * 0.25);
+    const sourcedClueClusters = new Set(candidatePool.answersHistory.filter(({ attribute, answer }) =>
+      (answer === "YES" || answer === "NO") &&
+      top.entity.attributes?.[attribute] === (answer === "YES") &&
+      top.entity.metadata?.sourceEvidence?.includes(attribute)
+    ).map(({ cluster }) => cluster));
+    const decisiveSourceEvidence =
+      sourcedClueClusters.size >= 3 && metrics.rawPosterior >= 0.3 && gap >= 0.18 &&
+      (!ranked[1] || ranked[1].probability < top.probability * 0.58);
     const canTestGroundedLead =
-      (questionsRemaining === 0 || strongRelativeLead || (informationGain <= 0.055 && lookaheadGain <= 0.085)) &&
+      (decisiveSourceEvidence || questionsRemaining === 0 || strongRelativeLead ||
+        (informationGain <= 0.055 && lookaheadGain <= 0.085)) &&
       questionsAsked >= this.minimumQuestions &&
       questionsAsked < maxQuestions && rejectedHistory.length === 0 &&
       top.entity.metadata?.trustLevel === "verified_external" &&
       metrics.strongContradictions === 0 && top.strongSupportingClues >= 4 &&
       metrics.independentSupportClusters >= 4 &&
       metrics.unknownProbability <= 0.2 &&
-      (!ranked[1] || ranked[1].probability < top.probability * 0.52);
+      (decisiveSourceEvidence || !ranked[1] || ranked[1].probability < top.probability * 0.52);
     let groundedLead = false;
     if (canTestGroundedLead) {
       const sameCategory = candidatePool.getAll().filter(({ entity }) => entity.category === top.entity.category);
       const distinctiveRules = DISTINCTIVE_TRAITS[top.entity.category] || {};
       const matching = candidatePool.answersHistory.filter(({ attribute, answer }) => {
-        if (answer !== "YES" || top.entity.attributes?.[attribute] !== true) return false;
-        if (Object.hasOwn(distinctiveRules, attribute)) return true;
+        if (answer !== "YES" || top.entity.attributes?.[attribute] !== true ||
+            top.entity.metadata?.provisionalAttributeKeys?.includes(attribute)) return false;
+        if (Object.hasOwn(distinctiveRules, attribute) ||
+            top.entity.metadata?.sourceEvidence?.includes(attribute)) return true;
         if (sameCategory.length < 30) return false;
         const support = sameCategory.filter(({ entity }) => entity.attributes?.[attribute] === true).length;
         return support <= sameCategory.length * 0.15;

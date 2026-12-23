@@ -8,108 +8,12 @@ import { normalizeKey } from "./normalizer.js";
 import { TRUST_LEVELS } from "./schema.js";
 import { extractDistinctiveTraits } from "./traitEvidence.js";
 import { getGeographyLevel } from "../engine/questionRegistry.js";
+import { relationAttributes } from "./graphFacts.js";
 
 const USER_AGENT = "MindPeekV5Importer/1.0 (https://github.com/vsjerry29/mindpeek)";
 
-export const COUNTRY_QID_TO_ATTR = {
-  Q30: "origin_us",
-  Q16: "origin_canada",
-  Q96: "origin_mexico",
-  Q155: "origin_brazil",
-  Q414: "argentine",
-  Q739: "origin_colombia",
-  Q145: "origin_uk",
-  Q142: "origin_france",
-  Q183: "origin_germany",
-  Q38: "origin_italy",
-  Q29: "origin_spain",
-  Q45: "portuguese",
-  Q159: "origin_russia",
-  Q35: "origin_denmark",
-  Q34: "origin_sweden",
-  Q20: "origin_norway",
-  Q33: "origin_nordic",
-  Q189: "origin_nordic",
-  Q55: "origin_netherlands",
-  Q39: "origin_switzerland",
-  Q36: "origin_poland",
-  Q41: "origin_greece",
-  Q27: "origin_ireland",
-  Q668: "origin_india",
-  Q17: "origin_japan",
-  Q884: "origin_korea",
-  Q148: "origin_china",
-  Q854: "origin_sri_lanka",
-  Q334: "origin_singapore",
-  Q574: "origin_timor_leste",
-  Q805: "origin_yemen",
-  Q843: "origin_pakistan",
-  Q869: "origin_thailand",
-  Q252: "origin_indonesia",
-  Q43: "origin_turkey",
-  Q79: "origin_egypt",
-  Q1033: "origin_nigeria",
-  Q258: "origin_south_africa",
-  Q114: "origin_kenya",
-  Q1019: "origin_africa",
-  Q408: "origin_australia",
-  Q664: "origin_oceania",
-};
-
-const LANGUAGE_QID_MAP = {
-  Q1860: "language_english",
-  Q5885: "language_tamil",
-  Q1568: "language_hindi",
-  Q5287: "language_japanese",
-  Q9176: "language_korean",
-};
-
-const OCCUPATION_QID_MAP = {
-  Q937857: ["footballer", "athlete"],
-  Q12299841: ["cricketer", "athlete"],
-  Q3665646: ["athlete"],
-  Q10833314: ["athlete"],
-  Q2066131: ["athlete"],
-  Q11513337: ["athlete"],
-  Q33999: ["actor"],
-  Q10800557: ["actor"],
-  Q10798782: ["actor"],
-  Q2526255: ["director"],
-  Q3455803: ["director"],
-  Q177220: ["musician"],
-  Q639669: ["musician"],
-  Q36834: ["musician"],
-  Q488205: ["musician"],
-  Q82955: ["politician"],
-  Q4175034: ["politician"],
-  Q116: ["politician", "head_of_state"],
-  Q48352: ["politician", "head_of_state"],
-  Q901: ["scientist"],
-  Q169470: ["scientist"],
-  Q593644: ["scientist"],
-  Q170790: ["scientist"],
-  Q864503: ["scientist"],
-  Q205375: ["scientist"],
-  Q36180: ["writer"],
-  Q482980: ["writer"],
-  Q6625963: ["writer"],
-  Q4964182: ["writer"],
-};
-
-const GENRE_QID_MAP = {
-  Q959790: "genre_crime_gangster",
-  Q130232: "genre_drama",
-  Q471839: "genre_scifi_fantasy",
-  Q157394: "genre_scifi_fantasy",
-  Q24925: "genre_scifi_fantasy",
-  Q157443: "genre_comedy",
-  Q40831: "genre_comedy",
-  Q200092: "genre_horror",
-  Q188473: "genre_action_thriller",
-  Q2484376: "genre_action_thriller",
-  Q1054574: "genre_romance",
-  Q93204: "genre_drama",
-};
+import { COUNTRY_QID_TO_ATTR, LANGUAGE_QID_MAP, OCCUPATION_QID_MAP, GENRE_QID_MAP } from "./graphFacts.js";
+export { COUNTRY_QID_TO_ATTR } from "./graphFacts.js";
 
 const TAXON_CLASS_QID_MAP = {
   Q7377: "mammal",
@@ -350,6 +254,7 @@ SELECT ?item ?itemLabel ?desc ?enwiki ?sitelinks
   (GROUP_CONCAT(DISTINCT ?gender; separator=",") AS ?genders)
   (GROUP_CONCAT(DISTINCT ?country; separator=",") AS ?countries)
   (GROUP_CONCAT(DISTINCT ?occ; separator=",") AS ?occs)
+  (GROUP_CONCAT(DISTINCT ?work; separator=",") AS ?works)
   (GROUP_CONCAT(DISTINCT ?pos; separator=",") AS ?positions)
   (SAMPLE(?dob) AS ?dobVal)
   (SAMPLE(?dod) AS ?dodVal)
@@ -362,6 +267,7 @@ WHERE {
   OPTIONAL { ?item wdt:P21 ?gender . }
   OPTIONAL { ?item wdt:P27 ?country . }
   OPTIONAL { ?item wdt:P106 ?occ . }
+  OPTIONAL { ?item wdt:P1441 ?work . }
   OPTIONAL { ?item wdt:P39 ?pos . }
   OPTIONAL { ?item wdt:P569 ?dob . }
   OPTIONAL { ?item wdt:P570 ?dod . }
@@ -397,6 +303,7 @@ SELECT ?item ?itemLabel ?desc ?enwiki ?sitelinks
   (GROUP_CONCAT(DISTINCT ?country; separator=",") AS ?countries)
   (GROUP_CONCAT(DISTINCT ?lang; separator=",") AS ?langs)
   (GROUP_CONCAT(DISTINCT ?genre; separator=",") AS ?genres)
+  (GROUP_CONCAT(DISTINCT ?director; separator=",") AS ?directors)
   (SAMPLE(?pub) AS ?pubVal)
   (SAMPLE(?series) AS ?seriesVal)
 WHERE {
@@ -408,6 +315,7 @@ WHERE {
   OPTIONAL { ?item wdt:P495 ?country . }
   OPTIONAL { ?item wdt:P364 ?lang . }
   OPTIONAL { ?item wdt:P136 ?genre . }
+  OPTIONAL { ?item wdt:P57 ?director . }
   OPTIONAL { ?item wdt:P577 ?pub . }
   OPTIONAL { ?item wdt:P580 ?pub . }
   OPTIONAL { ?item wdt:P179 ?series . }
@@ -545,10 +453,9 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
       attrs.abstract_concept = false;
       if (dodYear !== null || (dobYear !== null && dobYear < 1905)) {
         attrs.alive = false;
-      } else if (dobYear !== null && dobYear >= 1935) {
-        attrs.alive = true;
       }
       if (dobYear !== null) {
+        for (const year of [1950, 1980, 2000]) attrs["birth_before_" + year] = dobYear < year;
         attrs.historical = dobYear < 1950;
         attrs.lived_in_ancient_times = dobYear < 500;
       }
@@ -653,7 +560,7 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     if (isAnim) {
       attrs.animated = true;
       attrs.live_action = false;
-    } else if (!/\banimated\b|\bcartoon\b|\banime\b/i.test(combinedText)) {
+    } else if (/\blive[- ]action\b/i.test(combinedText)) {
       attrs.animated = false;
       attrs.live_action = true;
     }
@@ -827,7 +734,7 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
     if (attrs[k] === undefined) attrs[k] = v;
   }
   if (category === "animals") {
-    if (attrs.bird) attrs.can_fly = !/\bflightless\b/i.test(combinedText);
+    if (attrs.bird && /\bflightless\b/i.test(combinedText)) attrs.can_fly = false;
     if (/\b(wild|native|endemic|savanna|forest|jungle|ocean|marine|desert|mountain|arctic)\b/i.test(combinedText) && attrs.domestic_pet === undefined) {
       attrs.wild_animal = true;
     }
@@ -896,7 +803,6 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
   if (category === "food") {
     if (/\b(sweet|sugar|chocolate|honey|syrup|dessert|cake|cookie|pastry|ice cream|candy)\b/i.test(combinedText)) {
       attrs.sweet = true;
-      if (!/\bsweet and sour|savory\b/i.test(combinedText)) attrs.savory = false;
     }
     if (/\b(savory|savoury|spicy|curry|soup|stew|meat|beef|chicken|pork|lamb|fish|cheese|garlic|onion|salt)\b/i.test(combinedText)) {
       attrs.savory = true;
@@ -947,13 +853,25 @@ function mapSparqlRowToEntity(row, category, extraWikiText = "") {
   const popularity =
     sitelinks > 0 ? Math.min(100, Math.round((Math.log10(sitelinks + 1) / 2.2) * 100)) : 20;
 
+  const propertyBindings = {
+    characters: { P106: "occs", P1441: "works" },
+    movies: { P136: "genres", P57: "directors", P179: "seriesVal" },
+    objects: { P186: "materials" },
+    places: { P17: "countries" },
+    animals: { P183: "endemics" },
+    brands: { P452: "industries" },
+  };
+  const relations = Object.fromEntries(Object.entries(propertyBindings[category] || {})
+    .map(([property, name]) => [property, splitUrisToQids(row?.[name]?.value || "").slice(0, 24)])
+    .filter(([, values]) => values.length));
   const built = {
     id: `wd_${qid}`,
     label,
     aliases: enwikiTitle && normalizeKey(enwikiTitle) !== normalizeKey(label) ? [enwikiTitle] : [],
     category,
     types: [...new Set(types)],
-    attributes: attrs,
+    attributes: { ...attrs, ...relationAttributes(relations) },
+    relationships: { wikidata: relations },
     metadata: {
       popularity,
       sitelinks,
@@ -1084,9 +1002,9 @@ export async function runResumableWikidataImport({
         }
 
         if (validBatch.length > 0) {
-          kb.storage.saveMany(validBatch);
+          const persisted = kb.ingestVerifiedEntities(validBatch);
           if (typeof pushTursoFn === "function") {
-            await pushTursoFn(validBatch);
+            await pushTursoFn(persisted);
           }
         }
 

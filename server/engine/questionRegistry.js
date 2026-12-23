@@ -1,3 +1,5 @@
+import { matchesRelationQuestion } from "../knowledge/graphFacts.js";
+
 function sanitizeText(value, maxLen = 200) {
   let out = "";
   for (const ch of String(value ?? "")) {
@@ -259,6 +261,10 @@ const NON_GEO_PREDICATE_RULES = [
   ["bird", /\bbird\b/i, "taxonomy"],
   ["reptile", /\breptile\b/i, "taxonomy"],
   ["amphibian", /\bamphibian\b/i, "taxonomy"],
+  ["lives_in_groups", /\blive in (?:big |large |small )?groups?\b/i, "habitat"],
+  ["wild_animal", /\blive in the wild\b/i, "habitat"],
+  ["forest_jungle", /\blive in (?:a |the )?(?:forests?|jungles?)\b/i, "habitat"],
+  ["lives_cold_places", /\blive in (?:cold|snowy)\b/i, "habitat"],
   ["aquatic", /\blive in water\b/i, "habitat"],
   ["cave_dwelling", /\blive in caves?\b/i, "habitat"],
   ["lives_in_fresh_water", /\blive in fresh ?water\b/i, "habitat"],
@@ -570,14 +576,43 @@ export function extractCanonicalDependencies(questionText = "", category = "anyt
  * Resolves a unified canonical question record containing canonical ID,
  * semantic predicate signature, relationship type, and geography metadata.
  */
-export function resolveCanonicalQuestion(
+// Canonicalization depends only on the wording, hint and category. Reuse
+// that work across gates and history replays, never cache player answers.
+const canonicalCache = new Map();
+export function resolveCanonicalQuestion(questionText = "", attributeHint = null, category = "anything") {
+  const key = JSON.stringify([category, attributeHint, questionText]);
+  if (canonicalCache.has(key)) return canonicalCache.get(key);
+  const record = parseCanonicalQuestion(questionText, attributeHint, category);
+  Object.freeze(record.dependencies);
+  if (record.geoInfo) Object.freeze(record.geoInfo);
+  if (canonicalCache.size >= 2048) canonicalCache.delete(canonicalCache.keys().next().value);
+  canonicalCache.set(key, Object.freeze(record));
+  return record;
+}
+
+function parseCanonicalQuestion(
   questionText = "",
   attributeHint = null,
   category = "anything"
 ) {
   const cleanText = sanitizeText(questionText, 220);
   const normalizedHint = canonicalizeAttributeKey(attributeHint);
+  if (normalizedHint && matchesRelationQuestion(normalizedHint, category, cleanText)) {
+    return {
+      canonicalId: normalizedHint,
+      semanticPredicate: normalizedHint,
+      predicateSignature: normalizePredicateSignature(cleanText),
+      relationship: "catalog_relation",
+      dependencies: [normalizedHint],
+      geoInfo: null,
+      attributeKey: normalizedHint,
+    };
+  }
   const deps = extractCanonicalDependencies(cleanText, category);
+  if ((normalizedHint === "english_widely_spoken" && category === "places" && /speak English/i.test(cleanText)) ||
+      (normalizedHint === "household_appliances" && category === "brands" && /home or kitchen gear/i.test(cleanText))) {
+    deps.splice(0, deps.length, normalizedHint);
+  }
   const relMeta = detectSpatialRelationship(cleanText, normalizedHint);
 
   let canonicalId = null;

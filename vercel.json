@@ -3,6 +3,9 @@
   "version": 2,
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/index.js": { "includeFiles": "server/knowledge/wikidata.json.gz" }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",
