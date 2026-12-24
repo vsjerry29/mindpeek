@@ -368,7 +368,13 @@ export function createMindPeekApp({
     }
 
     if (turn.type === "guess") {
-      const media = await imageLookupFn(turn.wikipediaTitle, turn.guess);
+      // A missing thumbnail must never lose a completed reasoning turn.
+      let media;
+      try {
+        media = await imageLookupFn(turn.wikipediaTitle, turn.guess) ?? {};
+      } catch {
+        media = {};
+      }
       const pendingGuess = {
         type: "guess",
         turnId: nextTurnId,

@@ -1,0 +1,32 @@
+[animals]
+Hippopotamus|Hippo:mammal wild_animal !domestic_pet !farm_animal larger_than_dog aquatic herbivore !carnivore !can_fly !lays_eggs lives_in_groups has_four_legs !stripes_spots !has_horns_antlers !marine_habitat !climbs_trees !bear_family !feline !long_neck !lives_cold_places !venomous_poisonous africa
+Bald eagle:bird wild_animal can_fly bird_of_prey !herbivore carnivore !domestic_pet !farm_animal !has_four_legs !flightless !nocturnal !water_bird !aquatic !venomous_poisonous north_america
+Emperor penguin:bird !can_fly flightless aquatic carnivore !herbivore wild_animal !domestic_pet !farm_animal marine_habitat lives_in_groups lives_cold_places black_white !has_four_legs !venomous_poisonous !bird_of_prey !climbs_trees !forest_jungle
+[characters]
+Serena Williams:us 1981 f alive athlete racket_sport olympic_competitor ball_sport !basketball !footballer !cricketer !running_sport !motor_racing !politician !director !scientist !musician !composer_music !comedy_performer !royalty !military !nobel !physics_research
+Srinivasa Ramanujan|Ramanujan:india 1887 m !alive scientist mathematician !physics_research !military !actor !musician !athlete !politician !director !composer_music !novel_author !nobel !royalty !business_person
+Marie Curie|Maria Skłodowska-Curie:poland france europe 1867 f !alive scientist physics_research nobel !musician !actor !director !athlete !politician !head_of_state !military !royalty !business_person !mathematician !medical_professional !news_media
+[brands]
+Ford Motor Company|Ford:us automotive_brand !motorcycle !makes_planes !food_brand !tech_brand !banking_brand !apparel_brand !video_games_brand !footwear_brand !food_chain !passenger_transport !luxury_segment founded_before_1970 !founded_before_1900 founded_before_1990 !released_after_2010 named_after_founder
+IKEA|Ikea:sweden retail shopping !tech_brand !passenger_transport !banking_brand !apparel_brand !automotive_brand !luxury_segment !sports_brand !food_brand !airline !makes_phones founded_before_1970 !founded_before_1900 founded_before_1990 !released_after_2010 everyday_affordable
+YouTube|Youtube:us tech_brand streaming media_entertainment_brand !food_brand !makes_phones !microchips !automotive_brand !airline !apparel_brand !passenger_transport !banking_brand !founded_before_1990 !founded_before_1970 !released_after_2010 !luxury_segment
+[food]
+Espresso:italy beverage coffee_drink !tea_drink !contains_dairy !alcoholic_drink !contains_meat !sweet !spicy !has_rice !fermented !soup_or_stew !has_noodles_pasta !fruit_food vegetarian_friendly cooked_hot !eaten_cold
+Croissant:france baked_bread_pastry contains_dairy wheat_food layered !deep_fried !has_rice !seafood_dish !street_food !contains_meat !spicy !has_noodles_pasta !legumes !soup_or_stew breakfast_food eaten_with_hands vegetarian_friendly
+Dhokla:india savory fermented steamed_food vegetarian_friendly legumes !deep_fried !has_noodles_pasta !seafood_dish !soup_or_stew !contains_dairy !contains_cheese !sweet !south_indian street_food !dessert_item
+[objects]
+Accordion:musical_instrument portable !electronic !wearable !chemical_element !kitchen_item !measuring_tool !optical_lens !sharp_blade !construction_tool !percussion_instrument !string_instrument !woodwind !bowed !brass_wind !larger_than_car !vehicle
+Watering can:storage_container handheld portable !electronic !musical_instrument !chemical_element !wearable !measuring_tool !keeps_time !construction_tool !kitchen_item !optical_lens !larger_than_car !vehicle !cutting !medical
+Mercury|Mercury (element):element metallic !gas_element !radioactive !precious_metal !atomic_under_30 !atomic_under_60
+[places]
+Ottawa:canada city capital_city !island_place !coastal_sea cold_climate snow_winter !warm_tropical near_major_river !natural_feature !mountain_place !water_body !religious_site
+Mount Everest|Everest:asia mountain_place cold_climate snow_winter !warm_tropical !island_place natural_feature !human_made !water_body !volcanic !waterfall !coastal_sea !historic_building !city !country
+New Zealand:country oceania island_place archipelago coastal_sea pacific !atlantic !landlocked !federation !desert_dry !big_population !mediterranean
+[movies]
+Jurassic Park:us movie 1993 language_english genre_scifi_fantasy based_on_book adaptation franchise_sequel !genre_romance !genre_comedy !war_film !musical_film !animated !genre_crime_gangster !genre_drama !sport_story !space_setting !superhero_film !based_on_life !documentary_format !short_film
+Toy Story:us movie 1995 language_english animated animated_3d franchise_sequel genre_comedy genre_adventure !genre_horror !genre_romance !genre_crime_gangster !war_film !musical_film !based_on_book !based_on_life !short_film !superhero_film
+RRR:india movie 2022 language_telugu !language_tamil !language_hindi !language_english genre_action_thriller genre_drama period_story !genre_horror !genre_comedy !animated !franchise_sequel !short_film !based_on_book !documentary_format !streaming_release
+[anything]
+Magnetism:science magnetic !heat_effect !liquids !astronomy !sound_effect !nuclear !festival !geographical_place !commercial_brand !food_or_drink
+Evaporation:science involves_vapor involves_liquid heat_effect !electrical !magnetic !nuclear !sound_effect !astronomy !light_effect !wave_effect !festival !geographical_place !commercial_brand !food_or_drink
+Scrabble:game board !dice !two_players !festival !geographical_place !commercial_brand !food_or_drink

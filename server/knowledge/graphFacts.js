@@ -158,7 +158,7 @@ export const OCCUPATION_QID_MAP = {
   Q36180: ["writer"],
   Q482980: ["writer"],
   Q6625963: ["writer"],
-  Q4964182: ["writer"],
+  Q4964182: ["philosopher"],
 };
 
 export const GENRE_QID_MAP = {
@@ -173,7 +173,7 @@ export const GENRE_QID_MAP = {
   Q188473: "genre_action_thriller",
   Q2484376: "genre_action_thriller",
   Q1054574: "genre_romance",
-  Q93204: "genre_drama",
+  Q93204: "documentary_format",
 };
 
 // Use only named, positive, direct observations to construct a bounded

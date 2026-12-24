@@ -1,5 +1,6 @@
 import { normalizeBoolean } from "../knowledge/normalizer.js";
 import { normalizeAnswer } from "./probability.js";
+import { domainKeys } from "../intelligence/facets.js";
 import { DISTINCTIVE_TRAITS } from "../knowledge/traitEvidence.js";
 import {
   formatDynamicAttributeQuestion,
@@ -1180,7 +1181,7 @@ const ATTRIBUTE_RULES = {
     excludes: ["mammal", "bird", "reptile", "amphibian", "invertebrate"],
   },
   invertebrate: {
-    question: "Is it an insect or bug?",
+    question: "Is it an animal without a backbone?",
     topic: "taxonomy",
     cluster: "animal_taxonomy",
     tier: "broad",
@@ -2584,7 +2585,7 @@ function meetsExpandedRequirements(attribute, expanded, category) {
       "abstract_concept", "ancient_pre1900"].includes(attribute);
     if (!conceptAttribute && (
       expanded.scientific_phenomenon !== "YES" ||
-      !Object.hasOwn(DISTINCTIVE_TRAITS.anything, attribute)
+      !Object.hasOwn(DISTINCTIVE_TRAITS.anything, attribute) && !domainKeys.anything.includes(attribute)
     )) return false;
   }
   if (
