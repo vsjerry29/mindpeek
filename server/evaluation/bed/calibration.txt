@@ -1,0 +1,48 @@
+[animals]
+Tiger:mammal wild_animal stripes_spots carnivore larger_than_dog feline
+Sheep:mammal farm_animal herbivore has_four_legs
+Dolphin:mammal aquatic marine_habitat
+Dragonfly:invertebrate insect_species can_fly
+Camel:mammal herbivore larger_than_dog has_four_legs
+[characters]
+Freddie Mercury:uk 1946 m musician
+Jules Verne:france 1828 m writer novel_author
+Madonna:us 1958 f musician
+Kamal Haasan:india 1954 m actor director film_industry_tamil
+Harry Potter:uk fiction m book_character movie supernatural_powers
+[food]
+Pancake:sweet breakfast_food
+Burrito:mexico savory eaten_with_hands
+Fish sauce:seafood_dish fermented savory
+Cheesecake:dessert_item sweet contains_cheese contains_dairy
+Idli:india breakfast_food steamed_food vegetarian_friendly has_rice
+[movies]
+Breaking Bad:us 2008 tv_series language_english genre_crime_gangster
+Inception:us 2010 movie language_english genre_scifi_fantasy
+The X-Files:us 1993 tv_series language_english genre_scifi_fantasy
+Baahubali:india 2015 movie genre_action_thriller
+Home Alone:us 1990 movie genre_comedy language_english
+[objects]
+Tin:element metallic
+Lead:element metallic
+Watch:wearable keeps_time portable
+Banjo:musical_instrument string_instrument
+Scissors:sharp_blade handheld household_item
+[brands]
+McDonald's:us food_brand founded_before_1970
+Nike:us sports_brand apparel_brand
+Lenovo:china tech_brand
+Wipro:india tech_brand
+Pepsi:us food_brand
+[places]
+Russia:country europe asia
+Guam:oceania island_place
+London:uk city capital_city
+Kolkata:india city
+Timbuktu:africa city
+[anything]
+Checkers:game
+Sunspot:space
+Diffraction:science
+Ramadan:festival
+Music:idea

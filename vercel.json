@@ -4,7 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.js": { "includeFiles": "server/knowledge/wikidata.json.gz" }
+    "api/index.js": { "includeFiles": "server/knowledge/*.json.gz" }
   },
   "rewrites": [
     {

@@ -413,6 +413,7 @@ export class KnowledgeStorage {
   }
 
   writeEntity(entity) {
+    this.entityRevision = (this.entityRevision || 0) + 1;
     entity = refreshImportedTraits(entity);
     this.deleteAttributes.run(entity.id);
     this.deleteTypes.run(entity.id);
@@ -845,6 +846,7 @@ export class KnowledgeStorage {
       nowIso
     );
     if (inserted.changes === 0) return { targetKey, targetEntityId, promotedAttributes: [], duplicate: true };
+    if(targetEntityId)this.entityRevision=(this.entityRevision||0)+1;
 
     const promotedAttributes = [];
     const entity = targetEntityId ? this.getEntity(targetEntityId) : null;
@@ -853,6 +855,7 @@ export class KnowledgeStorage {
       const attr = item?.attribute || normalizeClaimKey(item?.question);
       if (!attr || !/^[a-z0-9_]{1,80}$/i.test(attr) ||
           /^(?:dyn_\d+|q_\d+|constructor$|prototype$|__proto__$)/i.test(attr)) continue;
+      if (attr.startsWith('spelling_')) continue;
       const answer = normalizeAnswer(item.answer);
       if (observations.has(attr)) {
         if (observations.get(attr).answer !== answer) observations.get(attr).answer = "UNKNOWN";

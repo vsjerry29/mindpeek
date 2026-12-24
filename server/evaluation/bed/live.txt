@@ -1,0 +1,6 @@
+[food]
+Rava dosa|Rava dosai:india savory vegetarian_friendly breakfast_food eaten_with_hands cooked_hot street_food !beverage !sweet !deep_fried !contains_meat !has_rice !has_noodles_pasta !contains_cheese !contains_dairy !fermented !frozen_food !alcoholic_drink !dessert_item !steamed_food !seafood_dish !soup_or_stew
+[characters]
+Soori|Soori Muthuchamy:india 1977 m actor film_industry_tamil alive !politician !athlete !musician !footballer !director !cricketer !scientist !writer !team_group
+[brands]
+Aavin:india food_brand sold_in_supermarkets everyday_affordable !released_after_2010 !founded_before_1970 !tech_brand !apparel_brand !automotive_brand !luxury_segment !sports_brand !passenger_transport !banking_brand !hotel_chain !named_after_founder !video_games_brand !watch_jewelry !beauty_personal_care

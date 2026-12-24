@@ -1,0 +1,208 @@
+[animals]
+Butterfly:invertebrate insect_species can_fly lays_eggs !larger_than_dog
+Monkey:mammal primate_species climbs_trees wild_animal
+Cat|Domestic cat:mammal carnivore has_tail domestic_pet feline has_four_legs
+Dog|Domestic dog:mammal domestic_pet has_tail has_four_legs
+Grey wolf|Gray wolf:mammal wild_animal carnivore has_tail lives_in_groups
+Snake:reptile reptile_snake carnivore !has_four_legs !can_fly
+Wild boar:mammal wild_animal has_four_legs larger_than_dog
+Pig:mammal farm_animal has_four_legs larger_than_dog
+Parrot:bird can_fly lays_eggs domestic_pet
+Brown bear:mammal wild_animal larger_than_dog has_four_legs
+Moose:mammal herbivore wild_animal larger_than_dog has_horns_antlers
+House sparrow:bird can_fly lays_eggs !larger_than_dog
+Heron:bird aquatic can_fly lays_eggs
+House mouse:mammal rodent_species !larger_than_dog has_tail
+Falcon:bird bird_of_prey can_fly carnivore
+European rabbit:mammal herbivore burrows !larger_than_dog
+Giraffe:mammal herbivore larger_than_dog origin_africa stripes_spots
+Elephant:mammal herbivore larger_than_dog has_four_legs distinctive_nose_snout
+Kangaroo:mammal marsupial herbivore has_tail origin_australia
+Crocodile:reptile aquatic carnivore larger_than_dog has_tail
+Koel|Asian koel:bird can_fly origin_asia
+Firefly:invertebrate insect_species can_fly nocturnal
+Ostrich|Common ostrich:bird larger_than_dog !can_fly lays_eggs origin_africa
+Peacock spider:invertebrate !larger_than_dog !can_fly
+Raccoon:mammal wild_animal nocturnal climbs_trees
+[brands]
+Apple|Apple Inc.:us tech_brand !founded_before_1970
+SpaceX:us tech_brand !founded_before_1970
+BMW:germany automotive_brand founded_before_1970
+Adidas|Adidas AG:germany apparel_brand sports_brand founded_before_1970
+Honda:japan automotive_brand founded_before_1970
+Intel:us tech_brand founded_before_1970
+Starbucks:us food_brand !founded_before_1970
+Nissan:japan automotive_brand founded_before_1970
+Porsche:germany automotive_brand luxury_segment founded_before_1970
+Turkish Airlines:turkey passenger_transport founded_before_1970
+eBay:us tech_brand sells_online_digital !founded_before_1970
+Chevrolet:us automotive_brand founded_before_1970
+Adobe|Adobe Inc.:us tech_brand enterprise_software_brand !founded_before_1970
+Lamborghini:italy automotive_brand luxury_segment
+Polaroid:us tech_brand
+BlackBerry:canada tech_brand
+Airbus:europe !automotive_brand
+Swiggy:india food_brand tech_brand released_after_2010
+Reliance Industries:india !apparel_brand
+Bata:apparel_brand founded_before_1970
+Lego|The Lego Group:denmark founded_before_1970
+Rolex:switzerland watch_jewelry luxury_segment
+Netflix:us tech_brand media_entertainment_brand sells_online_digital
+H&M:sweden apparel_brand founded_before_1970
+Canon|Canon Inc.:japan tech_brand founded_before_1970
+[characters]
+Cristiano Ronaldo:portugal 1985 m athlete footballer
+Neymar:brazil 1992 m athlete footballer
+Stephen Hawking:uk 1942 m scientist physics_research writer !alive
+Blaise Pascal:france 1623 m mathematician scientist philosopher
+Maxim Gorky:russia 1868 m writer novel_author
+Richard Wagner:germany 1813 m musician composer_music
+Ludwig van Beethoven:germany 1770 m musician composer_music plays_keyboard
+Louis Armstrong:us 1901 m musician !alive
+Taylor Swift:us 1989 f musician plays_guitar
+Michael Jackson:us 1958 m musician stage_dancer !alive
+Arthur Conan Doyle:uk 1859 m writer novel_author
+Rihanna:barbados 1988 f musician
+Lana Del Rey:us 1985 f musician
+Jackie Chan:china 1954 m actor director
+Leonard Cohen:canada 1934 m musician poet !alive
+Michael Keaton:us 1951 m actor
+Agatha Christie:uk 1890 f writer novel_author
+A. R. Rahman|Allah Rakha Rahman:india 1967 m musician composer_music film_industry_tamil film_industry_hindi
+Vijay Sethupathi:india 1978 m actor film_industry_tamil
+Mammootty|Muhammad Kutty Panaparambil Ismail:india 1951 m actor
+Deepika Padukone:india 1986 f actor film_industry_hindi
+Hercule Poirot:fiction m book_character human_species
+Princess Leia|Leia Organa:us fiction f movie live_action
+Naruto Uzumaki|Naruto:japan fiction m anime_character hero_protagonist
+Bugs Bunny:us fiction m animated !human_species
+[food]
+Samosa:street_food deep_fried savory eaten_with_hands
+Lasagna:italy has_noodles_pasta contains_cheese savory cooked_hot
+Crêpe|Crepe:france cooked_hot
+Turkish delight:turkey sweet dessert_item
+Palm wine:beverage alcoholic_drink fermented
+Carbonara:italy has_noodles_pasta contains_meat contains_cheese savory
+Gimbap:korea has_rice eaten_with_hands
+Fufu:africa savory
+Almond milk:beverage vegetarian_friendly !contains_dairy
+Nasi goreng:indonesia has_rice cooked_hot savory
+Tamale:mexico steamed_food savory
+Satay:contains_meat savory street_food
+Chocolate cake:dessert_item sweet chocolate_food
+Century egg:china savory
+Empanada:eaten_with_hands baked_bread_pastry
+Potato pancake:potato_food savory
+Pizza:italy contains_cheese savory cooked_hot eaten_with_hands
+Sushi:japan has_rice eaten_cold
+Ramen:japan has_noodles_pasta soup_or_stew cooked_hot
+Gulab jamun:india dessert_item contains_dairy sweet deep_fried
+Upma:india breakfast_food savory vegetarian_friendly
+Dosa|Dosai:india fermented has_rice breakfast_food vegetarian_friendly
+Paneer:india contains_dairy contains_cheese vegetarian_friendly
+Pesto:italy savory
+Ice cream:frozen_food dessert_item sweet contains_dairy
+[movies]
+Game of Thrones:us 2011 tv_series language_english genre_scifi_fantasy based_on_book
+Snow White and the Seven Dwarfs:us 1937 movie language_english animated
+The Silence of the Lambs:us 1991 movie language_english based_on_book genre_crime_gangster
+Lady and the Tramp:us 1955 movie language_english animated
+The Rescuers:us 1977 movie language_english animated
+Schindler's List:us 1993 movie language_english war_film
+Encanto:us 2021 movie language_english animated musical_film
+The Good, the Bad and the Ugly:italy 1966 movie genre_action_thriller
+How I Met Your Mother:us 2005 tv_series genre_comedy sitcom_format language_english
+Sesame Street:us 1969 tv_series childrens_show language_english
+Sleeping Beauty:us 1959 movie language_english animated
+Prison Break:us 2005 tv_series genre_crime_gangster language_english
+Saving Private Ryan:us 1998 movie language_english war_film
+Blade Runner:us 1982 movie genre_scifi_fantasy language_english
+Mulan:us 1998 movie animated language_english
+A Man for All Seasons:uk 1966 movie genre_drama language_english
+Chak De! India:india 2007 movie language_hindi
+Chennai Express:india 2013 movie language_hindi genre_comedy
+Kaithi|கைதி:india 2019 movie language_tamil genre_action_thriller
+Jailer:india 2023 movie language_tamil genre_action_thriller
+Kumbalangi Nights:india 2019 movie genre_drama
+Squid Game:korea 2021 tv_series language_korean
+My Neighbor Totoro:japan 1988 movie language_japanese animated
+The Grand Budapest Hotel:us 2014 movie language_english genre_comedy
+Moana:us 2016 movie language_english animated musical_film
+[objects]
+Cadmium:element metallic
+Iodine:element !metallic
+Barium:element metallic
+Radium:element metallic
+Lithium:element metallic
+Carbon:element !metallic
+Neon:element !metallic
+Aluminium|Aluminum:element metallic
+Iron:element metallic
+Zinc:element metallic
+Platinum:element metallic
+Tungsten:element metallic
+Cello:musical_instrument string_instrument wooden
+Harp:musical_instrument string_instrument
+Clarinet:musical_instrument wind_instrument portable
+Tabla:musical_instrument percussion_instrument
+Bamboo flute:musical_instrument wind_instrument portable
+Teapot:kitchen_item household_item
+Eraser:portable handheld writing_reading
+Hammer:construction_tool handheld metallic
+Thermometer:measuring_tool portable
+Sunglasses:wearable portable
+Binoculars:optical_lens handheld portable
+Refrigerator:household_item kitchen_item !handheld
+Backpack:wearable portable
+[places]
+Greenland:north_america island_place cold_climate
+Ireland:europe country coastal_sea
+Belarus:europe country !coastal_sea
+Guatemala:north_america country coastal_sea
+Réunion|Reunion:africa island_place indian_ocean_island
+Iceland:europe country island_place
+Switzerland:europe country !coastal_sea snow_winter
+Thailand:asia country coastal_sea
+Kenya:africa country coastal_sea
+Saint Vincent and the Grenadines:north_america country archipelago
+North Island|Te Ika-a-Māui:oceania island_place natural_feature
+Lolland:europe island_place natural_feature
+Lake Victoria:africa natural_feature water_body lake_place
+Cairo:africa egypt city capital_city
+Tokyo:asia japan city capital_city
+Madrid:europe spain city capital_city
+Venice:europe italy city coastal_sea
+Puducherry|Pondicherry:asia india city coastal_sea
+Hyderabad:asia india city !coastal_sea
+Ooty|Udhagamandalam:asia india city
+Gateway of India:asia india landmark human_made
+Sydney Opera House:oceania australia landmark human_made
+Great Barrier Reef:oceania australia natural_feature
+Niagara Falls:north_america water_body natural_feature
+Mount Fuji|Fujisan:asia japan mountain_place natural_feature volcanic
+[anything]
+Spacetime:science
+Coriolis force|Coriolis effect:science
+Electromagnetic interaction|Electromagnetism:science
+Convection:science
+Lorentz force:science
+Nuclear reaction:science
+Event horizon:science
+Butterfly effect:science
+Compton effect:science
+Ferromagnetism:science
+Turbulence:science
+Vibration:science
+Rayleigh scattering:science
+Chaturanga:game india
+Twilight Struggle:game
+Fermat's principle:science
+Monopoly:game us
+Christmas:festival
+Holi:festival india
+Independence Day of India|Indian Independence Day:event india
+Cricket:activity
+Meditation:activity
+Love:idea
+Electricity:science
+Volcanic eruption:science

@@ -25,7 +25,7 @@ import {
   VALID_ANSWERS,
   VALID_CATEGORIES,
 } from "./services/aiClient.js";
-import { HybridEngine } from "./services/hybridEngine.js";
+import { MindPeekIntelligence } from "./intelligence/index.js";
 import { lookupEntityImage } from "./services/imageLookup.js";
 import { calculateRoundScore, GameStore } from "./services/sessionStore.js";
 import { TursoKnowledgeSync } from "./services/tursoKnowledgeSync.js";
@@ -116,7 +116,7 @@ export function createMindPeekApp({
         exportProviderCooldownsFn: exportProviderCooldowns,
       })
     : null;
-  const hybridEngine = new HybridEngine({
+  const hybridEngine = new MindPeekIntelligence({
     knowledgeBase,
     knowledgeSync,
     externalRetriever,
@@ -293,7 +293,7 @@ export function createMindPeekApp({
   }
 
   async function resolveTurnForSession(session, req, { persistLocal = false } = {}) {
-    store.assertAiQuota(session);
+    if (typeof aiGenerateFn === "function") store.assertAiQuota(session);
     const includeDiag = isDevDiagnosticsAllowed(req, enableDiagnostics);
 
     let turn;
@@ -361,7 +361,7 @@ export function createMindPeekApp({
         maxQuestions: session.maxQuestions,
         wrongGuesses: session.wrongGuesses,
         score: finalScore,
-        provider: turn.provider || "local:bayesian-v5",
+        provider: turn.provider || "local:mindpeek-v4",
         fallbackUsed: Boolean(turn.fallbackUsed),
         ...diagField,
       };
@@ -905,16 +905,17 @@ export function createMindPeekApp({
         return res.json(winResponse);
       }
 
-      if (!aiGenerateFn) {
-        hybridEngine.recordGuessOutcome({
+      const rejected = working.pendingGuess;
+      const recordRejection = () => {
+        if (!aiGenerateFn) hybridEngine.recordGuessOutcome({
           session: working,
-          guess: working.pendingGuess.guess,
-          predictedConfidence: working.pendingGuess._internalConfidence,
-          rawConfidence: working.pendingGuess._internalRawConfidence,
-          independentClues: working.pendingGuess._internalIndependentClues,
+          guess: rejected.guess,
+          predictedConfidence: rejected._internalConfidence,
+          rawConfidence: rejected._internalRawConfidence,
+          independentClues: rejected._internalIndependentClues,
           correct: false,
         });
-      }
+      };
 
       const rejectedName =
         working.pendingGuess.guess || working.pendingGuess.articleLabel;
@@ -982,6 +983,7 @@ export function createMindPeekApp({
         if (commit.idempotentHit) {
           return res.json(commit.response);
         }
+        recordRejection();
         return res.json(uncResponse);
       }
 
@@ -1003,6 +1005,7 @@ export function createMindPeekApp({
       if (commit.idempotentHit) {
         return res.json(commit.response);
       }
+      recordRejection();
       return res.json(continueResponse);
     } catch (error) {
       if (error?.statusCode === 409) {

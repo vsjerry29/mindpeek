@@ -1,0 +1,208 @@
+[animals]
+Goat:mammal herbivore farm_animal has_horns_antlers has_four_legs
+Donkey:mammal herbivore farm_animal has_four_legs larger_than_dog has_tail
+Duck:bird aquatic lays_eggs farm_animal
+Eagle:bird carnivore bird_of_prey can_fly wild_animal
+Shark:fish aquatic carnivore marine_habitat
+Penguin:bird marine_habitat lays_eggs !can_fly
+Red fox:mammal wild_animal has_tail has_four_legs
+Zebra:mammal herbivore wild_animal stripes_spots larger_than_dog has_four_legs
+Giant panda:mammal wild_animal herbivore larger_than_dog origin_asia
+Snail:invertebrate !larger_than_dog !can_fly
+Mallard:bird aquatic can_fly lays_eggs
+Walrus:mammal marine_habitat larger_than_dog lives_cold_places
+Domestic rabbit|Rabbit:mammal herbivore domestic_pet !larger_than_dog
+Oryx:mammal herbivore has_horns_antlers wild_animal
+Water buffalo:mammal herbivore farm_animal larger_than_dog has_horns_antlers
+Himalayan Buzzard:bird bird_of_prey can_fly wild_animal origin_asia
+King cobra:reptile reptile_snake wild_animal venomous_poisonous origin_asia
+Red panda:mammal wild_animal climbs_trees origin_asia
+Flamingo:bird aquatic can_fly wild_animal
+Koala:mammal herbivore marsupial climbs_trees origin_australia
+Indian peafowl|Peacock:bird can_fly has_tail origin_india
+Blue whale:mammal marine_habitat aquatic larger_than_dog
+Octopus:invertebrate marine_habitat aquatic carnivore
+Platypus:mammal aquatic lays_eggs origin_australia
+Honey badger:mammal wild_animal has_tail has_four_legs
+[brands]
+Toyota:japan automotive_brand founded_before_1970
+Nintendo:japan video_games_brand tech_brand founded_before_1970
+Volkswagen:germany automotive_brand founded_before_1970
+Amazon:us tech_brand sells_online_digital !founded_before_1970
+Nokia:finland tech_brand founded_before_1970
+Renault:france automotive_brand founded_before_1970
+IBM|International Business Machines:us tech_brand enterprise_software_brand founded_before_1970
+Boeing:us founded_before_1970 !automotive_brand
+Nestlé|Nestle:switzerland food_brand sold_in_supermarkets founded_before_1970
+Lufthansa:germany passenger_transport founded_before_1970
+Nvidia:us tech_brand !founded_before_1970
+Alfa Romeo:italy automotive_brand founded_before_1970
+Sharp Corporation|Sharp:japan tech_brand household_appliances
+Saudi Aramco|Aramco:saudi_arabia !apparel_brand
+Deutsche Telekom:germany tech_brand
+Polestar:sweden automotive_brand !founded_before_1970
+Amul:india food_brand sold_in_supermarkets founded_before_1970
+Infosys:india tech_brand !founded_before_1970
+Tata Motors:india automotive_brand founded_before_1970
+Zomato:india food_brand tech_brand !founded_before_1970
+Britannia Industries|Britannia:india food_brand sold_in_supermarkets
+Patagonia:us apparel_brand outdoor_gear
+Decathlon:france sports_brand apparel_brand
+Spotify:sweden tech_brand media_entertainment_brand sells_online_digital
+Uniqlo:japan apparel_brand !luxury_segment
+[characters]
+Charles Darwin:uk 1809 m scientist life_science writer
+Bill Clinton:us 1946 m politician head_of_state
+John Lennon:uk 1940 m musician plays_guitar
+Pelé|Pele|Edson Arantes do Nascimento:brazil 1940 m athlete footballer
+Dante Alighieri:italy 1265 m writer poet
+Diego Maradona:argentina 1960 m athlete footballer
+George Washington:us 1732 m politician head_of_state
+Scarlett Johansson:us 1984 f actor
+Friedrich Schiller:germany 1759 m writer poet
+Sridevi|ஸ்ரீதேவி:india 1963 f actor film_industry_tamil film_industry_hindi
+Whoopi Goldberg:us 1955 f actor
+Alain Delon:france 1935 m actor
+Kahlil Gibran|Khalil Gibran:lebanon 1883 m writer poet
+Robin Hood:uk fiction m hero_protagonist
+Mickey Mouse:us fiction m animated !human_species
+Darth Vader|Anakin Skywalker:us fiction m villain_antagonist movie live_action
+Dhanush|தனுஷ்:india 1983 m actor film_industry_tamil musician
+Trisha Krishnan|Trisha:india 1983 f actor film_industry_tamil
+M. S. Dhoni|Mahendra Singh Dhoni:india 1981 m athlete cricketer
+P. V. Sindhu:india 1995 f athlete racket_sport olympic_competitor
+R. K. Narayan:india 1906 m writer novel_author
+Sailor Moon|Usagi Tsukino:japan fiction f anime_character supernatural_powers
+Paddington Bear:uk fiction m book_character !human_species
+Sonic the Hedgehog:japan fiction m video_game_character !human_species
+Wednesday Addams:us fiction f tv_series movie
+[food]
+Falafel:deep_fried vegetarian_friendly street_food savory
+Baklava:sweet dessert_item baked_bread_pastry
+Biryani:has_rice spicy cooked_hot savory
+Goulash:hungary soup_or_stew contains_meat savory
+Waffle:breakfast_food sweet
+Risotto:italy has_rice cooked_hot savory
+Bubble tea:taiwan beverage sweet eaten_cold
+Peking duck:china contains_meat cooked_hot savory
+Muesli:switzerland breakfast_food vegetarian_friendly
+Papad|Papadum:india vegetarian_friendly savory
+Bibimbap:korea has_rice savory
+Lassi:india beverage contains_dairy eaten_cold
+Takoyaki:japan seafood_dish street_food savory
+Pasta salad:has_noodles_pasta eaten_cold
+Ossobuco:italy contains_meat cooked_hot
+Ayran:beverage contains_dairy eaten_cold
+Pongal:india has_rice vegetarian_friendly cooked_hot
+Masala dosa|Masala dosai:india fermented potato_food vegetarian_friendly breakfast_food savory
+Vada:india deep_fried street_food savory
+Rasam:india soup_or_stew spicy vegetarian_friendly
+Kimchi:korea fermented spicy savory
+Tiramisu:italy dessert_item sweet contains_dairy
+Hummus:vegetarian_friendly savory
+Churros|Churro:spain deep_fried sweet street_food
+Guacamole:mexico vegetarian_friendly savory eaten_cold
+[movies]
+Friends:us 1994 tv_series language_english sitcom_format genre_comedy
+The Big Bang Theory:us 2007 tv_series language_english sitcom_format genre_comedy
+Casablanca:us 1942 movie language_english genre_romance
+Interstellar:us 2014 movie language_english genre_scifi_fantasy
+The Jungle Book:us 1967 movie language_english animated based_on_book
+Tangled:us 2010 movie language_english animated musical_film
+Lost:us 2004 tv_series language_english genre_drama
+Doctor Who:uk 1963 tv_series language_english genre_scifi_fantasy
+The Great Dictator:us 1940 movie genre_comedy language_english
+Lagaan:india 2001 movie language_hindi set_in_india
+Quantum of Solace:uk 2008 movie language_english genre_action_thriller franchise_sequel
+Hotel Transylvania:us 2012 movie language_english animated genre_comedy
+Fanny and Alexander:sweden 1982 movie genre_drama
+A Fistful of Dollars:italy 1964 movie genre_action_thriller
+Drishyam 2:india 2021 movie set_in_india genre_crime_gangster franchise_sequel
+Taare Zameen Par|Like Stars on Earth:india 2007 movie language_hindi set_in_india genre_drama
+Vikram:india 2022 movie language_tamil set_in_india genre_action_thriller
+Anbe Sivam|அன்பே சிவம்:india 2003 movie language_tamil genre_comedy
+Super Deluxe:india 2019 movie language_tamil set_in_india
+Panchayat:india 2020 tv_series language_hindi genre_comedy
+Train to Busan:korea 2016 movie language_korean genre_horror
+Spirited Away|Sen to Chihiro no Kamikakushi:japan 2001 movie animated language_japanese
+The Queen's Gambit:us 2020 tv_series language_english based_on_book
+Arrival:us 2016 movie language_english genre_scifi_fantasy
+Seven Samurai:japan 1954 movie language_japanese
+[objects]
+Silver:element metallic
+Uranium:element metallic
+Plough|Plow:mechanical_tool ancient_pre1900 !electronic
+Knife:sharp_blade handheld kitchen_item ancient_pre1900 metallic
+Hydrogen:element !metallic
+Oxygen:element !metallic
+Copper:element metallic
+Titanium:element metallic
+Drum:musical_instrument percussion_instrument ancient_pre1900
+Radon:element !metallic
+Bismuth:element metallic
+Guitar:musical_instrument string_instrument wooden portable
+Violin:musical_instrument string_instrument wooden portable
+Piano:musical_instrument keyboard_instrument !handheld
+Saxophone:musical_instrument wind_instrument metallic
+Flute:musical_instrument wind_instrument handheld
+Stethoscope:portable handheld !musical_instrument
+Pressure cooker:kitchen_item household_item metallic
+Umbrella:portable handheld !electronic
+Fountain pen:writing_reading portable handheld
+Ceiling fan:household_item !portable
+Sitar:musical_instrument string_instrument wooden
+Toothbrush:handheld household_item portable
+Microwave oven:kitchen_item household_item electronic
+Compass:measuring_tool portable
+[places]
+Gabon:africa country coastal_sea
+Canada:north_america country snow_winter coastal_sea
+Brazil:south_america country coastal_sea
+Japan:asia country archipelago
+Somalia:africa country coastal_sea
+Slovenia:europe country coastal_sea
+Argentina:south_america country coastal_sea
+Tajikistan:asia country !coastal_sea
+Dublin:europe city capital_city ireland
+Havana:north_america city capital_city cuba
+Reykjavík|Reykjavik:europe city capital_city iceland
+New Guinea:oceania island_place natural_feature
+Saipan:oceania island_place natural_feature
+Isle of Skye|Skye:europe island_place natural_feature uk
+Lake Bled:europe lake_place water_body natural_feature slovenia
+Mindoro:asia island_place natural_feature philippines
+Madurai|மதுரை:asia india city !capital_city very_old_history
+Coimbatore|Kovai:asia india city !capital_city
+Marina Beach:asia india natural_feature coastal_sea
+Golden Temple|Harmandir Sahib:asia india landmark religious_site human_made
+Machu Picchu:south_america peru landmark human_made
+Serengeti:africa natural_feature
+Mount Kilimanjaro|Kilimanjaro:africa mountain_place natural_feature
+Kyoto:asia japan city very_old_history
+Victoria Falls:africa natural_feature water_body
+[anything]
+Nuclear fusion:science
+Refraction:science
+Doppler effect:science
+Superconductivity:science
+Electromagnetic induction:science
+Quantum entanglement:science
+Brownian motion:science
+Dunning–Kruger effect:psychology
+Surface tension:science
+Buoyancy:science
+Mahjong:game china
+Xiangqi|Chinese chess:game china
+Connect Four|Connect 4:game
+Planning fallacy:psychology
+Hawthorne effect:psychology
+Storming of the Bastille:event france
+Diwali|Deepavali:festival india
+Pongal festival|Thai Pongal:festival india
+Yoga:india activity
+Democracy:idea
+Photosynthesis:science
+Black hole:space
+Northern lights|Aurora borealis:science
+World War II|Second World War:event
+Sudoku:game

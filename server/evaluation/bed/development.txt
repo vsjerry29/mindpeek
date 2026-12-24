@@ -1,0 +1,56 @@
+[animals]
+Horse:mammal farm_animal herbivore larger_than_dog has_four_legs has_tail
+Chicken:bird lays_eggs farm_animal
+Lion:mammal wild_animal carnivore larger_than_dog has_four_legs
+Cheetah:mammal wild_animal carnivore fast_runner_swimmer stripes_spots
+Wombat:mammal marsupial origin_australia burrows
+Puffin:bird can_fly marine_habitat
+[characters]
+Abraham Lincoln:us 1809 m politician head_of_state
+Mahatma Gandhi:india 1869 m politician
+Usain Bolt:jamaica 1986 m athlete running_sport
+Jane Austen:uk 1775 f writer novel_author
+Spider-Man:us fiction m superhero marvel
+Rajinikanth:india 1950 m actor film_industry_tamil
+[food]
+Hamburger:us savory contains_meat eaten_with_hands
+Curry:spicy savory
+Fried rice:has_rice savory cooked_hot
+Coffee:beverage
+Poutine:canada contains_cheese potato_food
+Jalebi:india sweet deep_fried
+[anything]
+Backgammon:game
+French Revolution:event france
+Gravity:science
+Chess:game
+Rain:science
+Sleep:science
+[objects]
+Helium:element !metallic
+Gold:element metallic
+Clock:keeps_time household_item
+Trumpet:musical_instrument wind_instrument
+Spoon:handheld kitchen_item
+Bicycle:mechanical_tool
+[places]
+Wales:europe uk
+Germany:europe country
+Egypt:africa country
+Paris:europe france city capital_city
+Bengaluru|Bangalore:india city
+Petra:asia landmark
+[brands]
+Microsoft:us tech_brand
+Google:us tech_brand
+Ferrari:italy automotive_brand
+Air India:india passenger_transport
+Puma:germany sports_brand
+Samsung:korea tech_brand household_appliances
+[movies]
+The Fox and the Hound:us 1981 movie animated
+The Lion King:us 1994 movie animated
+Titanic:us 1997 movie genre_romance
+Frozen:us 2013 movie animated
+Parasite:korea 2019 movie language_korean
+The Matrix:us 1999 movie genre_scifi_fantasy
